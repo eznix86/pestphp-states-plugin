@@ -14,4 +14,5 @@ enum FailureKind
     case Refused;
     case Deadlocked;
     case CountsUnreachable;
+    case Uncovered;
 }

@@ -18,6 +18,7 @@ use Eznix86\PestStates\Queue\CapturedQueue;
 use Eznix86\PestStates\Queue\JobRunner;
 use Eznix86\PestStates\Result\Step;
 use Eznix86\PestStates\Run;
+use Eznix86\PestStates\Settings;
 use Eznix86\PestStates\Spec\Spec;
 use Eznix86\PestStates\Support\MethodCall;
 use Eznix86\PestStates\Support\Mocks;
@@ -146,7 +147,7 @@ final class DatabaseStore implements Store
         }
 
         $backend = $this->real instanceof RealConnections ? new RealBackend($this->real) : new SimulatedBackend($this->connection);
-        $failures = (new Scheduler($this->connection, $this->run, $step, $this->spec->mayCrash, $backend))->run($requests);
+        $failures = (new Scheduler($this->connection, $this->run, $step, $this->spec->mayCrash, $backend, Settings::$reduceRaces && ! $this->spec->queue && $this->run->reduces()))->run($requests);
         $this->queue?->dropDeferred();
 
         foreach ($failures as $failure) {

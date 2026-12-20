@@ -41,6 +41,11 @@ final class ScriptedRun extends Run
         $this->eventCursor = 0;
     }
 
+    public function reduces(): bool
+    {
+        return false;
+    }
+
     public function exhausted(): bool
     {
         return $this->position >= count($this->script);

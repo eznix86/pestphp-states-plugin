@@ -10,6 +10,8 @@ final class Settings
 
     public const int DEFAULT_MAX_STATES = 100000;
 
+    public const int DEFAULT_WALKS = 1000;
+
     public const float MEMORY_SHARE = 0.8;
 
     public static ?int $memoryLimit = null;
@@ -17,6 +19,14 @@ final class Settings
     public static ?int $stepsOverride = null;
 
     public static bool $writeReplays = true;
+
+    public static bool $reduceRaces = true;
+
+    public static bool $random = false;
+
+    public static ?int $seed = null;
+
+    public static int $walks = self::DEFAULT_WALKS;
 
     public static ?string $replayFolder = null;
 
@@ -30,6 +40,11 @@ final class Settings
      */
     private static array $stateFolders = [];
 
+    /**
+     * @var array<string, true>
+     */
+    private static array $strictFolders = [];
+
     public static function folder(string $directory, int $maxSteps, ?int $maxStates = null): void
     {
         self::$folders[rtrim($directory, DIRECTORY_SEPARATOR)] = $maxSteps;
@@ -37,6 +52,16 @@ final class Settings
         if ($maxStates !== null) {
             self::$stateFolders[rtrim($directory, DIRECTORY_SEPARATOR)] = $maxStates;
         }
+    }
+
+    public static function strictFolder(string $directory): void
+    {
+        self::$strictFolders[rtrim($directory, DIRECTORY_SEPARATOR)] = true;
+    }
+
+    public static function strict(string $testFile, ?bool $explicit): bool
+    {
+        return $explicit ?? array_any(array_keys(self::$strictFolders), fn (string $directory): bool => str_starts_with($testFile, $directory.DIRECTORY_SEPARATOR));
     }
 
     public static function maxStates(string $testFile, ?int $explicit): int
@@ -72,6 +97,17 @@ final class Settings
         return $best === null ? self::DEFAULT_MAX_STEPS : self::$folders[$best];
     }
 
+    public static function walks(): ?Walks
+    {
+        if (! self::$random) {
+            return null;
+        }
+
+        self::$seed ??= random_int(0, 4294967295);
+
+        return new Walks(self::$walks, self::$seed);
+    }
+
     public static function replayFolder(): ?string
     {
         if (self::$replayFolder !== null) {
@@ -87,9 +123,14 @@ final class Settings
     {
         self::$stepsOverride = null;
         self::$writeReplays = true;
+        self::$reduceRaces = true;
+        self::$random = false;
+        self::$seed = null;
+        self::$walks = self::DEFAULT_WALKS;
         self::$replayFolder = null;
         self::$folders = [];
         self::$stateFolders = [];
+        self::$strictFolders = [];
         self::$memoryLimit = null;
     }
 

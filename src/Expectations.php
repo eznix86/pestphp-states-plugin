@@ -20,7 +20,7 @@ final class Expectations
 {
     private const array METHODS = [
         'with', 'canReceive', 'once', 'twice', 'times', 'atMost', 'mayThrow', 'fake', 'shouldReceive',
-        'mayReturn', 'ignoring', 'concurrently', 'watching', 'onConnection', 'withQueue', 'atTimes', 'mayCrash', 'maxSteps', 'maxStates', 'toNever', 'whenever', 'toEndUp', 'toNeverStall',
+        'mayReturn', 'ignoring', 'concurrently', 'watching', 'onConnection', 'withQueue', 'atTimes', 'mayCrash', 'maxSteps', 'maxStates', 'strict', 'toNever', 'whenever', 'toEndUp', 'toNeverStall',
     ];
 
     /**

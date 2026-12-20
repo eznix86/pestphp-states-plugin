@@ -36,7 +36,7 @@ it('puts the states, steps and seconds on the line of the test that passed', fun
     [$code, $output] = Support::pest([PASSING]);
 
     expect($code)->toBe(0)
-        ->and($output)->toMatch('/✓ it counts\s+2 states · 2 steps · \d+\.\d\ds/')
+        ->and($output)->toMatch('/✓ it counts\s+2 states · complete · \d+\.\d\ds/')
         ->and($output)->not->toContain('States explored');
 });
 
@@ -45,8 +45,8 @@ it('prints one line per exploration after the run in compact mode', function () 
 
     expect($code)->toBe(0)
         ->and($output)->toContain('States explored:')
-        ->and($output)->toMatch('/it keeps three rules in one exploration  2 states · 2 steps · \d+\.\d\ds/')
-        ->and($output)->toMatch('/it counts  2 states · 2 steps · \d+\.\d\ds/');
+        ->and($output)->toMatch('/it keeps three rules in one exploration  2 states · complete · \d+\.\d\ds/')
+        ->and($output)->toMatch('/it counts  2 states · complete · \d+\.\d\ds/');
 });
 
 it('merges the lines of all workers after the run with --parallel and leaves no file behind', function () {
@@ -57,8 +57,8 @@ it('merges the lines of all workers after the run with --parallel and leaves no 
 
     expect($code)->toBe(0)
         ->and($output)->toContain('States explored:')
-        ->and($output)->toMatch('/it keeps three rules in one exploration  2 states · 2 steps · \d+\.\d\ds/')
-        ->and($output)->toMatch('/it counts  2 states · 2 steps · \d+\.\d\ds/')
+        ->and($output)->toMatch('/it keeps three rules in one exploration  2 states · complete · \d+\.\d\ds/')
+        ->and($output)->toMatch('/it counts  2 states · complete · \d+\.\d\ds/')
         ->and(glob($temp.'/pest-states-*') ?: [])->toBe([]);
 });
 

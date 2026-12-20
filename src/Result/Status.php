@@ -10,5 +10,6 @@ enum Status
     case PathEnd;
     case Unmet;
     case Refused;
+    case Pruned;
     case Failed;
 }

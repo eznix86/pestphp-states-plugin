@@ -30,9 +30,19 @@ class Run
     private int $step = 0;
 
     /**
+     * @var array<string, array<int, true>>
+     */
+    private array $reached = [];
+
+    /**
      * @param  list<int>  $prefix
      */
     public function __construct(private readonly array $prefix = []) {}
+
+    public function reduces(): bool
+    {
+        return true;
+    }
 
     public function exhausted(): bool
     {
@@ -75,11 +85,7 @@ class Run
             throw new LogicException(sprintf('Choice [%s] has no options.', $label));
         }
 
-        $index = $this->prefix[$this->cursor] ?? 0;
-
-        if ($index >= $count) {
-            throw new LogicException(sprintf('Choice [%s] changed between replays: option %d of %d. The subject is not deterministic.', $label, $index, $count));
-        }
+        $index = $this->index($label, $count);
 
         if ($this->exhausted()) {
             $this->defaults[] = ['position' => $this->cursor, 'count' => $count, 'step' => $this->step];
@@ -91,6 +97,17 @@ class Run
         return $options[$index];
     }
 
+    protected function index(string $label, int $count): int
+    {
+        $index = $this->prefix[$this->cursor] ?? 0;
+
+        if ($index >= $count) {
+            throw new LogicException(sprintf('Choice [%s] changed between replays: option %d of %d. The subject is not deterministic.', $label, $index, $count));
+        }
+
+        return $index;
+    }
+
     /**
      * @param  class-string  $class
      * @param  list<mixed>  $outcomes
@@ -98,7 +115,13 @@ class Run
      */
     public function fake(string $class, string $method, array $outcomes, array $arguments): mixed
     {
-        $outcome = $this->choose(self::label($class, $method), $outcomes);
+        $label = self::label($class, $method);
+        $outcome = $this->choose($label, $outcomes);
+
+        foreach (array_keys($outcomes, $outcome, true) as $index) {
+            $this->reached[$label][$index] = true;
+        }
+
         $site = $this->callSite();
 
         $this->fakeCalls[] = new FakeCall($class, $method, $arguments, $outcome, $site['file'], $site['line']);
@@ -108,6 +131,14 @@ class Run
         }
 
         return $outcome;
+    }
+
+    /**
+     * @return array<string, array<int, true>>
+     */
+    public function reachedOutcomes(): array
+    {
+        return $this->reached;
     }
 
     public static function label(string $class, string $method): string

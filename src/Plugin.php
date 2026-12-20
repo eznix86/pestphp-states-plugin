@@ -33,6 +33,22 @@ final readonly class Plugin implements AddsOutput, HandlesArguments
             Settings::$stepsOverride = max(1, (int) $steps);
         }
 
+        $seed = $this->popArgumentValue('--seed', $arguments);
+        $walks = $this->popArgumentValue('--walks', $arguments);
+
+        if ($seed !== null) {
+            Settings::$seed = (int) $seed;
+        }
+
+        if ($walks !== null) {
+            Settings::$walks = max(1, (int) $walks);
+        }
+
+        if ($this->hasArgument('--random', $arguments)) {
+            Settings::$random = true;
+            $arguments = $this->popArgument('--random', $arguments);
+        }
+
         if ($this->hasArgument('--no-replays', $arguments)) {
             Settings::$writeReplays = false;
             $arguments = $this->popArgument('--no-replays', $arguments);
@@ -44,17 +60,32 @@ final readonly class Plugin implements AddsOutput, HandlesArguments
     public function addOutput(int $exitCode): int
     {
         $parallel = Parallel::isEnabled() && ! Parallel::isWorker();
-        $entries = $parallel ? SharedStats::collect() : (DefaultPrinter::compact() ? Stats::all() : []);
+        $entries = $parallel ? SharedStats::collect() : Stats::all();
 
-        if ($entries === []) {
+        if ($entries !== [] && ($parallel || DefaultPrinter::compact())) {
+            $this->output->writeln('');
+            $this->output->writeln('  <fg=gray>States explored:</>');
+
+            foreach ($entries as $entry) {
+                $this->output->writeln(sprintf('  <fg=gray>%s  %s</>', OutputFormatter::escape($entry['name']), Stats::line($entry['states'], $entry['steps'], $entry['seconds'], $entry['complete'], $entry['seed'])));
+            }
+        }
+
+        $noted = array_filter($entries, fn (array $entry): bool => $entry['notes'] !== []);
+
+        if ($noted === []) {
             return $exitCode;
         }
 
         $this->output->writeln('');
-        $this->output->writeln('  <fg=gray>States explored:</>');
+        $this->output->writeln('  <fg=yellow>Coverage notes:</>');
 
-        foreach ($entries as $entry) {
-            $this->output->writeln(sprintf('  <fg=gray>%s  %s</>', OutputFormatter::escape($entry['name']), Stats::line($entry['states'], $entry['steps'], $entry['seconds'])));
+        foreach ($noted as $entry) {
+            $this->output->writeln('  <fg=gray>'.OutputFormatter::escape($entry['name']).'</>');
+
+            foreach ($entry['notes'] as $note) {
+                $this->output->writeln('    <fg=yellow>⚠</> '.OutputFormatter::escape($note));
+            }
         }
 
         return $exitCode;

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Eznix86\PestStates\Database;
 
 use Closure;
+use Eznix86\PestStates\Result\QueryType;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Grammars\Grammar;
 use PDO;
@@ -14,9 +15,24 @@ final class SimulatedBackend implements Backend
     private const string SAVEPOINT = 'pest_states_step';
 
     /**
-     * @var list<array{seq: int, fiber: int, statement: Statement}>
+     * @var list<array{seq: int, fiber: int, statement: Statement, committed: bool}>
      */
     private array $writes = [];
+
+    /**
+     * @var array<int, Delta>
+     */
+    private array $deltas = [];
+
+    /**
+     * @var array<string, array<string, array<string, mixed>>>
+     */
+    private array $images = [];
+
+    /**
+     * @var list<Delta>
+     */
+    private array $hidden = [];
 
     private int $sequence = 0;
 
@@ -26,7 +42,12 @@ final class SimulatedBackend implements Backend
 
     private ?PDO $pdo = null;
 
-    public function __construct(private readonly Connection $connection) {}
+    private readonly Rows $rows;
+
+    public function __construct(private readonly Connection $connection)
+    {
+        $this->rows = new Rows($connection);
+    }
 
     public function start(Scheduler $scheduler, int $requests): void
     {
@@ -52,15 +73,76 @@ final class SimulatedBackend implements Backend
         return $this->sequence;
     }
 
-    public function record(int $id, Statement $statement): void
+    public function execute(int $id, Statement $statement, bool $transactional, Closure $run): void
     {
-        if ($statement->type->writes()) {
-            $this->writes[] = ['seq' => $this->sequence++, 'fiber' => $id, 'statement' => $statement];
+        if ($statement->type === QueryType::Select) {
+            $this->look($id, $run);
+
+            return;
+        }
+
+        if (! $statement->type->writes()) {
+            $run();
+
+            return;
+        }
+
+        $write = ['seq' => $this->sequence++, 'fiber' => $id, 'statement' => $statement, 'committed' => ! $transactional];
+        $this->writes[] = $write;
+        $this->track($write, $run);
+    }
+
+    public function footprint(int $id, Statement $statement): Footprint
+    {
+        if (! $statement->reducible()) {
+            return Footprint::unknown();
+        }
+
+        $open = [];
+
+        foreach ($this->writes as $write) {
+            if ($write['fiber'] !== $id || $write['committed']) {
+                continue;
+            }
+
+            $access = $this->access($write['statement']);
+
+            if (! $access instanceof Access) {
+                return Footprint::unknown();
+            }
+
+            $open[] = $access;
+        }
+
+        $access = $this->access($statement);
+
+        return $access instanceof Access ? new Footprint($access, $open, $statement->lock()) : Footprint::unknown();
+    }
+
+    public function commit(int $id): void
+    {
+        $this->executed();
+
+        foreach ($this->writes as $index => $write) {
+            if ($write['fiber'] === $id) {
+                $this->writes[$index]['committed'] = true;
+            }
+        }
+    }
+
+    public function executed(): void
+    {
+        $hidden = $this->hidden;
+        $this->hidden = [];
+
+        foreach (array_reverse($hidden) as $delta) {
+            $this->rows->reapply($delta);
         }
     }
 
     public function undo(int $id, int $mark): void
     {
+        $this->executed();
         $kept = array_values(array_filter($this->writes, fn (array $write): bool => $write['fiber'] !== $id || $write['seq'] < $mark));
 
         if (count($kept) === count($this->writes)) {
@@ -70,13 +152,17 @@ final class SimulatedBackend implements Backend
         $pdo = $this->connection->getPdo();
         $pdo->exec('ROLLBACK TO SAVEPOINT '.self::SAVEPOINT);
 
-        foreach ($kept as $write) {
-            $statement = $pdo->prepare($write['statement']->sql);
-            $this->connection->bindValues($statement, $this->connection->prepareBindings($write['statement']->bindings));
-            $statement->execute();
-        }
-
         $this->writes = $kept;
+        $this->deltas = [];
+        $this->images = [];
+
+        foreach ($kept as $write) {
+            $this->track($write, function () use ($pdo, $write): void {
+                $statement = $pdo->prepare($write['statement']->sql);
+                $this->connection->bindValues($statement, $this->connection->prepareBindings($write['statement']->bindings));
+                $statement->execute();
+            });
+        }
     }
 
     public function abort(int $id, ?int $mark): void
@@ -93,6 +179,8 @@ final class SimulatedBackend implements Backend
 
     public function finish(): void
     {
+        $this->executed();
+
         if ($this->grammar instanceof Grammar) {
             $this->connection->setQueryGrammar($this->grammar);
         }
@@ -104,5 +192,63 @@ final class SimulatedBackend implements Backend
         }, $this->connection, Connection::class)();
 
         $this->pdo?->exec('RELEASE SAVEPOINT '.self::SAVEPOINT);
+    }
+
+    private function access(Statement $statement): ?Access
+    {
+        if (! $statement->reducible() || $statement->table === null) {
+            return null;
+        }
+
+        $keys = $this->rows->primaryKey($statement->table);
+        $keyed = count($keys) === 1 && $statement->keyedBy($keys[0]);
+
+        return new Access($statement->table, $keyed ? $statement->rows : '*', $statement->type->writes());
+    }
+
+    /**
+     * @param  Closure(): void  $run
+     */
+    private function look(int $id, Closure $run): void
+    {
+        $others = array_filter(
+            $this->writes,
+            fn (array $write): bool => $write['fiber'] !== $id && ! $write['committed'] && isset($this->deltas[$write['seq']]),
+        );
+
+        $this->hidden = array_values(array_map(fn (array $write): Delta => $this->deltas[$write['seq']], $others));
+
+        foreach (array_reverse($this->hidden) as $delta) {
+            $this->rows->revert($delta);
+        }
+
+        try {
+            $run();
+        } finally {
+            $this->executed();
+        }
+    }
+
+    /**
+     * @param  array{seq: int, fiber: int, statement: Statement, committed: bool}  $write
+     * @param  Closure(): void  $run
+     */
+    private function track(array $write, Closure $run): void
+    {
+        $table = $write['statement']->table;
+
+        if ($table === null || ! $this->rows->tracked($table)) {
+            $run();
+
+            return;
+        }
+
+        $before = $this->images[$table] ??= $this->rows->read($table);
+        $run();
+
+        if (array_any($this->writes, fn (array $kept): bool => $kept['seq'] === $write['seq'])) {
+            $this->images[$table] = $this->rows->read($table);
+            $this->deltas[$write['seq']] = $this->rows->diff($table, $before, $this->images[$table]);
+        }
     }
 }

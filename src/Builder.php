@@ -10,6 +10,8 @@ use Eznix86\PestStates\Report\Hints;
 use Eznix86\PestStates\Report\ReplayWriter;
 use Eznix86\PestStates\Report\Trace;
 use Eznix86\PestStates\Result\Failure;
+use Eznix86\PestStates\Result\FailureKind;
+use Eznix86\PestStates\Result\Result;
 use Eznix86\PestStates\Spec\CallSpec;
 use Eznix86\PestStates\Spec\FakeMethod;
 use Eznix86\PestStates\Spec\FakeSpec;
@@ -239,6 +241,13 @@ final class Builder
         return $this;
     }
 
+    public function strict(): self
+    {
+        $this->spec->strict = true;
+
+        return $this;
+    }
+
     public function toNever(Closure $check, bool $negated = false): self
     {
         $this->spec->rules[] = new Rule(RuleKind::Never, $check, negated: $negated);
@@ -327,13 +336,17 @@ final class Builder
         $this->defineFakes();
 
         $maxSteps = Settings::maxSteps($this->spec->testFile, $this->spec->maxSteps);
-        $result = (new Explorer($this->spec, Stores::for($this->spec), $maxSteps, Settings::maxStates($this->spec->testFile, $this->spec->maxStates)))->explore();
+        $result = (new Explorer($this->spec, Stores::for($this->spec), $maxSteps, Settings::maxStates($this->spec->testFile, $this->spec->maxStates), Settings::walks()))->explore();
 
-        Stats::record($this->spec->testName, $result->states, $result->steps, $result->seconds);
+        if (! $result->failure instanceof Failure && $result->notes !== [] && Settings::strict($this->spec->testFile, $this->spec->strict)) {
+            $result = new Result(new Failure(FailureKind::Uncovered, [], notes: $result->notes), $result->states, $result->steps, $result->seconds, $result->complete, $result->paths, $result->seed);
+        }
+
+        Stats::record($this->spec->testName, $result->states, $result->steps, $result->seconds, $result->complete, $result->paths, $result->seed, $result->notes);
 
         if (! $result->failure instanceof Failure) {
             Assert::assertNull($result->failure);
-            PassLine::add($result->states, $result->steps, $result->seconds);
+            PassLine::add($result->states, $result->steps, $result->seconds, $result->complete, $result->seed);
 
             return;
         }

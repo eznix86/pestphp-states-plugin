@@ -10,6 +10,8 @@ final class Configuration
 
     private int $maxStates = Settings::DEFAULT_MAX_STATES;
 
+    private bool $strict = false;
+
     public function maxStates(int $states): self
     {
         $this->maxStates = $states;
@@ -20,6 +22,13 @@ final class Configuration
     public function maxSteps(int $steps): self
     {
         $this->maxSteps = $steps;
+
+        return $this;
+    }
+
+    public function strict(): self
+    {
+        $this->strict = true;
 
         return $this;
     }
@@ -42,6 +51,11 @@ final class Configuration
 
             if ($real !== false) {
                 Settings::folder($real, $this->maxSteps, $this->maxStates);
+
+                if ($this->strict) {
+                    Settings::strictFolder($real);
+                }
+
                 $targets[] = $folder;
             }
         }

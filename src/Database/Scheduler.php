@@ -11,6 +11,7 @@ use Eznix86\PestStates\Result\Step;
 use Eznix86\PestStates\Run;
 use Fiber;
 use Illuminate\Database\Connection;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Database\Events\TransactionRolledBack;
@@ -69,12 +70,18 @@ final class Scheduler
 
     private readonly Locks $locks;
 
+    /**
+     * @var array{fiber: int, footprints: array<int, Footprint>}|null
+     */
+    private ?array $previous = null;
+
     public function __construct(
         private readonly Connection $connection,
         private readonly Run $run,
         private readonly Step $step,
         private readonly bool $mayCrash,
         private readonly Backend $backend,
+        private readonly bool $reduce = false,
     ) {
         $this->locks = new Locks;
     }
@@ -133,6 +140,13 @@ final class Scheduler
         Fiber::suspend();
     }
 
+    public function executedOn(Connection $connection): void
+    {
+        if ($this->backend->owns($connection)) {
+            $this->backend->executed();
+        }
+    }
+
     public function stall(): void
     {
         $id = $this->currentId() ?? throw new LogicException('A blocked statement must come from a request.');
@@ -161,6 +175,7 @@ final class Scheduler
 
         self::$listening[$events] = true;
 
+        $events->listen(QueryExecuted::class, static fn (QueryExecuted $event) => self::$current?->executedOn($event->connection));
         $events->listen(TransactionBeginning::class, static fn (TransactionBeginning $event) => self::$current?->transaction('begin', $event->connection));
         $events->listen(TransactionCommitted::class, static fn (TransactionCommitted $event) => self::$current?->transaction('commit', $event->connection));
         $events->listen(TransactionRolledBack::class, static fn (TransactionRolledBack $event) => self::$current?->transaction('rollback', $event->connection));
@@ -195,9 +210,16 @@ final class Scheduler
                 $this->deadlock($live);
             }
 
-            $options = $this->mayCrash ? [...$runnable, ...array_map(fn (int $id): int => -$id, $runnable)] : $runnable;
+            $allowed = $this->canonical($runnable);
+            $options = $this->mayCrash ? [...$allowed, ...array_map(fn (int $id): int => -$id, $runnable)] : $allowed;
+
+            if ($options === []) {
+                throw new Pruned('Another order of the same queries covers this one.');
+            }
+
             $event = $this->run->choose('schedule', $options);
             assert(is_int($event));
+            $this->previous = $this->reduce && $event > 0 ? ['fiber' => $event, 'footprints' => $this->footprints($runnable)] : null;
 
             if ($event < 0) {
                 $this->crash(-$event);
@@ -206,6 +228,40 @@ final class Scheduler
                 $this->step->schedule[] = $event;
             }
         }
+    }
+
+    /**
+     * @param  list<int>  $runnable
+     * @return list<int>
+     */
+    private function canonical(array $runnable): array
+    {
+        $previous = $this->previous;
+
+        if ($previous === null) {
+            return $runnable;
+        }
+
+        return array_values(array_filter($runnable, fn (int $id): bool => ! (
+            $id < $previous['fiber']
+            && isset($previous['footprints'][$id])
+            && $previous['footprints'][$id]->commutesWith($previous['footprints'][$previous['fiber']])
+        )));
+    }
+
+    /**
+     * @param  list<int>  $runnable
+     * @return array<int, Footprint>
+     */
+    private function footprints(array $runnable): array
+    {
+        $footprints = [];
+
+        foreach ($runnable as $id) {
+            $footprints[$id] = $this->backend->footprint($id, $this->pending[$id]);
+        }
+
+        return $footprints;
     }
 
     /**
@@ -247,12 +303,10 @@ final class Scheduler
             $this->locks->hold($id, $lock);
         }
 
-        $this->backend->record($id, $statement);
-
         $logged = count($this->step->queries);
         $this->step->queries[] = new Query($id, $statement->type, $this->display($statement), $statement->table, $statement->locking());
         $this->backend->enter($id);
-        $this->fibers[$id]->resume();
+        $this->backend->execute($id, $statement, ($this->marks[$id] ?? []) !== [], fn () => $this->fibers[$id]->resume());
 
         if (isset($this->stalled[$id])) {
             $this->pending[$id] = $statement;
@@ -345,6 +399,10 @@ final class Scheduler
         }
 
         if ($this->marks[$id] === []) {
+            if ($kind === 'commit') {
+                $this->backend->commit($id);
+            }
+
             $this->release($id);
             $this->step->queries[] = new Query($id, $kind === 'commit' ? QueryType::Commit : QueryType::Rollback);
         }

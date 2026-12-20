@@ -44,6 +44,34 @@ final readonly class Statement
         return $this->table === null || $this->exclusiveLock === null ? null : new Lock($this->table, $this->rows, $this->exclusiveLock);
     }
 
+    public function reducible(): bool
+    {
+        $joins = preg_match_all('/\b(?:from|join|union)\b|\(\s*select\b/i', $this->sql);
+
+        return $this->table !== null && match ($this->type) {
+            QueryType::Select => $joins === 1,
+            QueryType::Update, QueryType::Insert => $joins === 0 && ! str_contains(strtolower($this->sql), 'select'),
+            default => false,
+        };
+    }
+
+    public function keyedBy(string $column): bool
+    {
+        $parts = preg_split('/\swhere\s/i', $this->sql, 2);
+        $where = is_array($parts) ? ($parts[1] ?? null) : null;
+
+        if ($where === null || preg_match('/\bset\b.*?(?<!\w)[`"\[]?'.preg_quote($column, '/').'[`"\]]?\s*=/is', $parts[0]) === 1) {
+            return false;
+        }
+
+        do {
+            $before = $where;
+            $where = (string) preg_replace('/\s+(?:limit\s+\d+|for\s+(?:no\s+key\s+)?update|for\s+(?:key\s+)?share|lock\s+in\s+share\s+mode|returning\s+.+|\/\*for\s+(?:update|share)\*\/)\s*$/i', '', $where);
+        } while ($where !== $before);
+
+        return preg_match('/^\(?\s*(?:[`"\[]?\w+[`"\]]?\.)*[`"\[]?'.preg_quote($column, '/').'[`"\]]?\s*=\s*\?\s*\)?$/i', trim($where)) === 1;
+    }
+
     public function locking(): bool
     {
         return $this->type === QueryType::Select && $this->exclusiveLock !== null;

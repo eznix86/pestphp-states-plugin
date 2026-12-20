@@ -11,6 +11,9 @@ states()->maxSteps(4)->in('States');
 
 pest()->beforeEach(function (): void {
     Settings::$stepsOverride = null;
+    Settings::$random = false;
+    Settings::$seed = null;
+    Settings::$walks = Settings::DEFAULT_WALKS;
     Settings::$writeReplays = false;
     Settings::$memoryLimit = null;
     Settings::$replayFolder = Support::freshReplayFolder();

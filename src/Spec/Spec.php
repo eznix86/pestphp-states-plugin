@@ -59,6 +59,8 @@ final class Spec
 
     public ?int $maxStates = null;
 
+    public ?bool $strict = null;
+
     /**
      * @var list<Rule>
      */

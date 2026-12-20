@@ -13,6 +13,7 @@ final readonly class Failure
      * @param  list<Step>  $steps
      * @param  list<array{method: string, arguments: list<mixed>}>  $stalledCalls
      * @param  array<string, int>  $exactCalls
+     * @param  list<string>  $notes
      */
     public function __construct(
         public FailureKind $kind,
@@ -24,5 +25,6 @@ final readonly class Failure
         public ?int $line = null,
         public array $exactCalls = [],
         public ?int $maxSteps = null,
+        public array $notes = [],
     ) {}
 }

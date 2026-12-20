@@ -46,6 +46,9 @@ Saved replay: tests/States/Replays/CheckoutNeverChargesTwiceTest.php
 - [Queued jobs](#queued-jobs)
 - [Time](#time)
 - [Replays](#replays)
+- [Coverage notes](#coverage-notes)
+- [Large models](#large-models)
+- [Mutation testing](#mutation-testing)
 - [Configuration](#configuration)
 - [Limits](#limits)
 - [Contributing](#contributing)
@@ -143,6 +146,8 @@ For Eloquent subjects, the subject's table is the state. Add other tables, and l
 
 You can chain several rules. They are all checked in one exploration.
 
+A path ends when no call is allowed, or when `maxSteps` cuts it in a new state. A path that returns to a state already seen is not an end.
+
 ## Outside services
 
 Fake a service and list its possible outcomes. Each outcome is explored.
@@ -185,6 +190,8 @@ Lock the row with ->lockForUpdate() inside DB::transaction().
 ```
 
 `lockForUpdate()`, `sharedLock()` and transactions are respected, so a fixed version passes. Deadlocks are reported.
+
+A request sees its own writes and the rows other requests committed. It does not see rows another request wrote and has not committed (read committed). Queries of different requests that touch different tables or different rows by id are tried in one order only, so races stay cheap.
 
 By default, the requests share one connection and the locks are simulated. This works on SQLite, MySQL, MariaDB and PostgreSQL. To let the database itself handle isolation and locks, give each request its own connection:
 
@@ -240,6 +247,53 @@ it('replay: never charges twice', function () {
 
 Replays go into a `Replays` folder next to the failing test. To change the folder, use `states()->replaysIn('Replays')` in `tests/Pest.php` (relative to that file) or the `PEST_STATES_REPLAYS` variable. To turn them off, run with `--no-replays`.
 
+## Coverage notes
+
+After the run, Pest States lists what a passing test never used:
+
+```
+Coverage notes:
+  it never charges twice
+    ⚠ Calls never allowed, always refused: cancel()
+    ⚠ Fake outcomes never reached: PaymentGateway::charge → TimeoutException
+```
+
+- A call is never allowed when every try ends in a refusal.
+- A call is never offered when `maxSteps` and the call counts leave no room for it.
+- A fake outcome is never reached when no path returns it.
+
+The test still passes. To fail on a note, add `->strict()` to the test, or `states()->strict()` to a folder.
+
+## Large models
+
+When the full search is too big, walk random paths instead:
+
+```bash
+./vendor/bin/pest tests/States --random --seed=42 --walks=1000
+```
+
+Each walk makes up to `maxSteps` calls, with random values, outcomes and query orders. The default is 1000 walks. A failure prints the seed:
+
+```
+Random run: repeat it with --random --seed=42
+```
+
+The same seed walks the same paths. A random run can miss a bug, and its path is not always the shortest. It does not check `toNeverStall()`.
+
+## Mutation testing
+
+Name the class under test in the state test, then run Pest with `--mutate`:
+
+```php
+mutates(App\Services\Checkout::class);
+```
+
+```bash
+./vendor/bin/pest tests/States --mutate
+```
+
+Mutation testing needs a coverage driver, such as pcov.
+
 ## Configuration
 
 In `tests/Pest.php`, for a whole folder:
@@ -248,16 +302,18 @@ In `tests/Pest.php`, for a whole folder:
 states()
     ->maxSteps(6)            // calls per path
     ->maxStates(100000)      // stop when the exploration grows too large
+    ->strict()               // fail on coverage notes
     ->replaysIn('Replays')    // tests/Replays
     ->in('States');
 ```
 
-On one test, `->maxSteps()` and `->maxStates()` override the folder values.
+On one test, `->maxSteps()` and `->maxStates()` override the folder values, and `->strict()` turns strict on.
 
 From the command line:
 
 ```bash
 ./vendor/bin/pest tests/States --steps=10   # search deeper for this run
+./vendor/bin/pest tests/States --random --seed=42 --walks=1000   # walk random paths
 ./vendor/bin/pest --no-replays              # write no replay files
 ./vendor/bin/pest --exclude-group=states    # skip state tests in fast runs
 ```
@@ -265,16 +321,21 @@ From the command line:
 A passing test shows the size of its exploration:
 
 ```
-✓ it never charges twice  312 states · 6 steps · 0.84s
+✓ it never charges twice  312 states · complete · 0.84s
+✓ it never charges twice  312 states · 6 steps (bounded) · 0.84s
 ```
+
+`complete` means every state the listed calls and values can reach was reached and checked. It stays `complete` with a higher `--steps`. `bounded` means `maxSteps` cut the search: raise `--steps` to look further.
 
 ## Limits
 
-- **Bounded.** Only the calls, values, steps and outcomes you list are explored.
-- **Your rules are the check.** A rule you did not write is never checked.
-- **Cost.** Time grows with the number of paths. Keep `maxSteps` small and give few values.
-- **One app.** Several servers, external caches and expiring Redis locks are not modelled.
-- **Simulated races.** Without `onConnection()`, a plain `select` can see another request's uncommitted rows.
+- **Only what you list.** Only the calls, values and outcomes you list are explored. `complete` is true for those.
+- **Your rules are the check.** A rule you did not write is never checked. Coverage notes show what the rules never reached.
+- **Cost.** Time grows with the number of paths. Keep `maxSteps` small, give few values, or use `--random`.
+- **Simulated races.** Without `onConnection()`, requests see only committed rows (read committed). They do not model repeatable read, gap locks or snapshot errors. Use `onConnection()` for those.
+- **Requests share the database only.** Requests that share other state in the same process, such as a property of the service, are not told apart.
+
+Out of scope: several servers, external caches, and Redis locks that expire.
 
 ## Contributing
 

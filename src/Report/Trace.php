@@ -48,6 +48,10 @@ final class Trace
             $lines[] = '  Hint: '.$hint;
         }
 
+        if ($result->seed !== null) {
+            $lines[] = '  Random run: repeat it with --random --seed='.$result->seed;
+        }
+
         if ($saved !== null) {
             $lines[] = '  Saved replay: '.self::relative($saved);
         }
@@ -95,10 +99,11 @@ final class Trace
             FailureKind::Refused => 'call refused',
             FailureKind::Deadlocked => 'deadlock',
             FailureKind::CountsUnreachable => 'call counts cannot be met',
+            FailureKind::Uncovered => 'strict(): the test leaves part of its model unused',
         };
 
-        $stats = $failure->kind === FailureKind::CountsUnreachable ? sprintf('%d states', $result->states) : ($failure->kind === FailureKind::BugNotFound
-            ? sprintf('explored %s', Stats::line($result->states, $result->steps, $result->seconds))
+        $stats = $failure->kind === FailureKind::CountsUnreachable || $failure->kind === FailureKind::Uncovered ? sprintf('%d states', $result->states) : ($failure->kind === FailureKind::BugNotFound
+            ? sprintf('explored %s', Stats::line($result->states, $result->steps, $result->seconds, $result->complete, $result->seed))
             : sprintf('%s · %d states', $after, $result->states));
 
         return sprintf('%s: %s, %s', $spec->testName, $what, $stats);
@@ -244,6 +249,7 @@ final class Trace
             FailureKind::Refused => 'A call was refused.',
             FailureKind::Deadlocked => 'Every running request waits for a row that another one holds, so none can continue.',
             FailureKind::CountsUnreachable => self::unreachable($failure),
+            FailureKind::Uncovered => implode("\n  ", [...$failure->notes, 'strict() fails the test on these notes. Remove the unused calls and outcomes, or remove strict().']),
         };
     }
 

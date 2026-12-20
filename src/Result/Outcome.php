@@ -20,5 +20,6 @@ final readonly class Outcome
         public array $options = [],
         public string $fingerprint = '',
         public ?Failure $failure = null,
+        public bool $cut = false,
     ) {}
 }

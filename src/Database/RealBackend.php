@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Eznix86\PestStates\Database;
 
+use Closure;
 use Illuminate\Database\Connection;
 
 final class RealBackend implements Backend
@@ -44,7 +45,19 @@ final class RealBackend implements Backend
         return 0;
     }
 
-    public function record(int $id, Statement $statement): void {}
+    public function execute(int $id, Statement $statement, bool $transactional, Closure $run): void
+    {
+        $run();
+    }
+
+    public function footprint(int $id, Statement $statement): Footprint
+    {
+        return Footprint::unknown();
+    }
+
+    public function commit(int $id): void {}
+
+    public function executed(): void {}
 
     public function undo(int $id, int $mark): void {}
 

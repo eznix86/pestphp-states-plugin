@@ -12,7 +12,7 @@ final class SharedStats
     }
 
     /**
-     * @param  array{name: string, states: int, steps: int, seconds: float}  $entry
+     * @param  array{name: string, states: int, steps: int, seconds: float, complete: bool, paths: int, seed: int|null, notes: list<string>}  $entry
      */
     public static function write(array $entry): void
     {
@@ -26,7 +26,7 @@ final class SharedStats
     }
 
     /**
-     * @return list<array{name: string, states: int, steps: int, seconds: float}>
+     * @return list<array{name: string, states: int, steps: int, seconds: float, complete: bool, paths: int, seed: int|null, notes: list<string>}>
      */
     public static function collect(): array
     {
@@ -41,8 +41,8 @@ final class SharedStats
             foreach ($lines === false ? [] : $lines as $line) {
                 $entry = json_decode($line, true);
 
-                if (is_array($entry) && is_string($entry['name'] ?? null) && is_int($entry['states'] ?? null) && is_int($entry['steps'] ?? null) && is_float($entry['seconds'] ?? null)) {
-                    $entries[] = ['name' => $entry['name'], 'states' => $entry['states'], 'steps' => $entry['steps'], 'seconds' => $entry['seconds']];
+                if (is_array($entry) && is_string($entry['name'] ?? null) && is_int($entry['states'] ?? null) && is_int($entry['steps'] ?? null) && is_float($entry['seconds'] ?? null) && is_bool($entry['complete'] ?? null) && is_int($entry['paths'] ?? null) && (is_int($entry['seed'] ?? null) || ($entry['seed'] ?? null) === null) && is_array($entry['notes'] ?? null)) {
+                    $entries[] = ['name' => $entry['name'], 'states' => $entry['states'], 'steps' => $entry['steps'], 'seconds' => $entry['seconds'], 'complete' => $entry['complete'], 'paths' => $entry['paths'], 'seed' => $entry['seed'] ?? null, 'notes' => array_values(array_filter($entry['notes'], is_string(...)))];
                 }
             }
 

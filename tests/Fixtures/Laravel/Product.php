@@ -22,6 +22,11 @@ final class Product extends Model
      */
     public static array $seen = [];
 
+    /**
+     * @var list<int>
+     */
+    public static array $stocks = [];
+
     public static int $turn = 0;
 
     protected $guarded = [];
@@ -60,6 +65,25 @@ final class Product extends Model
             Purchase::query()->create(['product_id' => $this->id]);
             self::$seen[] = Purchase::query()->count();
         });
+    }
+
+    public function fillOrLook(): void
+    {
+        if (self::$turn++ % 2 === 0) {
+            DB::transaction(function (): void {
+                self::query()->whereKey($this->id)->update(['stock' => 9]);
+                self::$stocks[] = (int) self::query()->find($this->id)?->stock;
+            });
+
+            return;
+        }
+
+        self::$stocks[] = (int) self::query()->find($this->id)?->stock;
+    }
+
+    public function bump(): void
+    {
+        DB::transaction(fn () => self::query()->whereKey(1 + (self::$turn++ % 2))->increment('stock'));
     }
 
     public function lockEither(): void
