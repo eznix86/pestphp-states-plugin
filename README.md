@@ -348,6 +348,8 @@ composer test:pgsql     # 127.0.0.1:5432, postgres
 
 The database suites need an empty `pest_states_test` database. Change the server with `DB_PORT`, `DB_USERNAME` and `DB_PASSWORD`.
 
+The plugin is tested with itself: see tests/States/Self.
+
 ## License
 
 MIT. Copyright (c) Bruno Bernard. See [LICENSE.md](LICENSE.md).

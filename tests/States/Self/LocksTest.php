@@ -1,0 +1,34 @@
+<?php
+
+declare(strict_types=1);
+
+use Eznix86\PestStates\Tests\Fixtures\Self\LockTable;
+
+function lockTable(): Closure
+{
+    return fn () => expect(LockTable::class)
+        ->canReceive('acquire')->with([1, 2], ['a', 'b'], ['shared', 'exclusive'])
+        ->canReceive('commit')->with([1, 2])
+        ->canReceive('rollback')->with([1, 2])
+        ->maxSteps(8);
+}
+
+it('never gives one row to two exclusive holders', function () {
+    lockTable()()
+        ->toNever(fn (LockTable $table) => $table->exclusiveHolders('a') > 1 || $table->exclusiveHolders('b') > 1);
+});
+
+it('never gives a shared lock next to an exclusive lock of another request', function () {
+    lockTable()()
+        ->toNever(fn (LockTable $table) => $table->sharedNextToExclusive('a') || $table->sharedNextToExclusive('b'));
+});
+
+it('holds nothing for a request once it committed or rolled back', function () {
+    lockTable()()
+        ->toNever(fn (LockTable $table) => $table->leaks());
+});
+
+it('offers a blocked request again as soon as the holder is gone', function () {
+    lockTable()()
+        ->toNever(fn (LockTable $table) => $table->refusedWithoutCause());
+});

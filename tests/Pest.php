@@ -26,5 +26,5 @@ if (getenv('PEST_STATES_LARAVEL_REPLAYS') === '1' && getenv('PEST_STATES_REPLAYS
 }
 
 if (class_exists(TestCase::class)) {
-    pest()->extend(LaravelTestCase::class)->in('Laravel');
+    pest()->extend(LaravelTestCase::class)->in('Laravel', 'States/Self/CapturedQueueTest.php');
 }
