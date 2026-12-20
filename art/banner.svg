@@ -69,7 +69,7 @@
 <rect width="1280" height="480" filter="url(#grain)" opacity="0.16"/>
 <g fill="currentColor">
 <rect x="52" y="54" width="12" height="22"/>
-<text x="78" y="72" font-family="Geist Mono" font-size="20" letter-spacing="2">BASED ON TLA+ CONCEPTS</text>
+<text x="78" y="72" font-family="Geist Mono" font-size="20" letter-spacing="2">BASED ON TLA+</text>
 <text x="48" y="372" font-family="Geist" font-weight="500" font-size="99" letter-spacing="-3.7">Pest States</text>
 <text x="54" y="428" font-family="Geist Mono" font-size="18" letter-spacing="1" fill-opacity=".85">$ composer require eznix86/pestphp-states-plugin --dev</text>
 </g>
