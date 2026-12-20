@@ -1,0 +1,281 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Eznix86\PestStates\Report;
+
+use Eznix86\PestStates\Result\Failure;
+use Eznix86\PestStates\Result\FailureKind;
+use Eznix86\PestStates\Result\FakeCall;
+use Eznix86\PestStates\Result\Query;
+use Eznix86\PestStates\Result\QueryType;
+use Eznix86\PestStates\Result\Result;
+use Eznix86\PestStates\Result\Step;
+use Eznix86\PestStates\Spec\Rule;
+use Eznix86\PestStates\Spec\Spec;
+use Eznix86\PestStates\Stats;
+use Eznix86\PestStates\Store\Snapshot;
+use Eznix86\PestStates\Support\Name;
+use Illuminate\Database\Eloquent\Factories\Factory;
+use ReflectionClass;
+use ReflectionException;
+use ReflectionMethod;
+use Throwable;
+
+final class Trace
+{
+    public static function render(Spec $spec, Result $result, ?string $hint, ?string $saved): string
+    {
+        $failure = $result->failure;
+        assert($failure instanceof Failure);
+
+        $lines = [self::headline($spec, $failure, $result), ''];
+
+        if ($failure->steps !== []) {
+            $lines = [...$lines, ...self::steps($spec, $failure), ''];
+        }
+
+        $location = self::location($spec, $failure);
+
+        if ($location !== null) {
+            $lines[] = '    '.$location;
+            $lines[] = '';
+        }
+
+        $lines[] = '  '.self::explanation($failure);
+
+        if ($hint !== null) {
+            $lines[] = '  Hint: '.$hint;
+        }
+
+        if ($saved !== null) {
+            $lines[] = '  Saved replay: '.self::relative($saved);
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * @param  list<mixed>  $arguments
+     */
+    public static function call(string $method, array $arguments): string
+    {
+        $snapshot = new Snapshot;
+
+        return $method.'('.implode(', ', array_map($snapshot->short(...), $arguments)).')';
+    }
+
+    /**
+     * @param  array{method: string, arguments: list<mixed>}  $option
+     */
+    private static function option(array $option): string
+    {
+        $class = $option['arguments'][0] ?? null;
+
+        $label = $option['arguments'][2] ?? null;
+
+        return $option['method'] === 'job' && is_string($class) ? (is_string($label) ? $label : 'job '.Name::short($class)) : $option['method'].'()';
+    }
+
+    private static function label(Step $step): string
+    {
+        return $step->job === null ? self::call($step->method, $step->arguments) : ($step->label ?? 'job '.Name::short($step->job));
+    }
+
+    private static function headline(Spec $spec, Failure $failure, Result $result): string
+    {
+        $count = count($failure->steps);
+        $after = sprintf('after %d step%s', $count, $count === 1 ? '' : 's');
+        $what = match ($failure->kind) {
+            FailureKind::RuleBroken => 'toNever broken',
+            FailureKind::EndUpMissed => 'toEndUp not true at the end of a path',
+            FailureKind::Stalled => 'toNeverStall: stuck',
+            FailureKind::Unexpected => 'unexpected exception',
+            FailureKind::BugNotFound => 'not->toNever found no bug',
+            FailureKind::Refused => 'call refused',
+            FailureKind::Deadlocked => 'deadlock',
+            FailureKind::CountsUnreachable => 'call counts cannot be met',
+        };
+
+        $stats = $failure->kind === FailureKind::CountsUnreachable ? sprintf('%d states', $result->states) : ($failure->kind === FailureKind::BugNotFound
+            ? sprintf('explored %s', Stats::line($result->states, $result->steps, $result->seconds))
+            : sprintf('%s · %d states', $after, $result->states));
+
+        return sprintf('%s: %s, %s', $spec->testName, $what, $stats);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function steps(Spec $spec, Failure $failure): array
+    {
+        $rows = [];
+        $last = array_key_last($failure->steps);
+
+        foreach ($failure->steps as $index => $step) {
+            $rows[] = [
+                (string) ($index + 1),
+                self::label($step).($step->times > 1 ? sprintf(' ×%d, running at the same time', $step->times) : '').($step->now === null ? '' : ' at '.$step->now),
+                self::fakes($step),
+                $index === $last && $failure->kind === FailureKind::Unexpected && $failure->exception instanceof Throwable
+                    ? self::thrown($failure)
+                    : self::changes($step),
+                $index === $last && in_array($failure->kind, [FailureKind::RuleBroken, FailureKind::Unexpected], true) ? '✗' : '',
+            ];
+        }
+
+        $widths = [0, 0, 0, 0];
+
+        foreach ($rows as $row) {
+            foreach ([0, 1, 2, 3] as $column) {
+                $widths[$column] = max($widths[$column], mb_strlen($row[$column]));
+            }
+        }
+
+        $lines = ['    '.self::subject($spec)];
+
+        foreach ($rows as $index => $row) {
+            $cells = [];
+
+            foreach ([0, 1, 2, 3] as $column) {
+                $cells[] = $row[$column].str_repeat(' ', $widths[$column] - mb_strlen($row[$column]));
+            }
+
+            $lines[] = rtrim('    '.implode('  ', $cells).'  '.$row[4]);
+
+            foreach ($failure->steps[$index]->queries as $query) {
+                $lines[] = '       #'.$query->fiber.'  '.self::query($query);
+            }
+        }
+
+        return $lines;
+    }
+
+    private static function query(Query $query): string
+    {
+        return match ($query->type) {
+            QueryType::Begin, QueryType::Commit, QueryType::Rollback => $query->type->value,
+            QueryType::Crash => 'crashed before: '.$query->sql,
+            QueryType::Blocked => 'waiting for a lock: '.$query->sql,
+            default => $query->sql,
+        };
+    }
+
+    private static function subject(Spec $spec): string
+    {
+        if ($spec->subject instanceof Factory) {
+            return 'new '.$spec->subjectName();
+        }
+
+        if (is_object($spec->subject)) {
+            return 'instance of '.$spec->subjectName();
+        }
+
+        return 'new '.$spec->subjectName().($spec->constructorArgs === [] ? '' : '('.implode(', ', array_map(
+            fn (mixed $value, int|string $key): string => (is_string($key) ? $key.': ' : '').(new Snapshot)->short($value),
+            $spec->constructorArgs,
+            array_keys($spec->constructorArgs),
+        )).')');
+    }
+
+    private static function fakes(Step $step): string
+    {
+        $snapshot = new Snapshot;
+
+        return implode('; ', [...array_map(
+            fn (FakeCall $call): string => $call->label().' → '.($call->outcome instanceof Throwable ? (new ReflectionClass($call->outcome))->getShortName() : $snapshot->short($call->outcome)),
+            $step->fakeCalls,
+        ), ...($step->outcome === null ? [] : [$step->outcome])]);
+    }
+
+    private static function changes(Step $step): string
+    {
+        return implode(', ', array_map(fn (string $value, string $field): string => $field.': '.$value, $step->changes, array_keys($step->changes)));
+    }
+
+    private static function thrown(Failure $failure): string
+    {
+        assert($failure->exception instanceof Throwable);
+
+        return (new ReflectionClass($failure->exception))->getShortName().' at '.self::relative($failure->file ?? $failure->exception->getFile()).':'.($failure->line ?? $failure->exception->getLine());
+    }
+
+    private static function location(Spec $spec, Failure $failure): ?string
+    {
+        if ($failure->kind === FailureKind::Unexpected || $failure->file !== null) {
+            return $failure->file !== null ? self::relative($failure->file).':'.($failure->line ?? 0) : null;
+        }
+
+        if ($failure->kind !== FailureKind::RuleBroken || $failure->steps === []) {
+            return null;
+        }
+
+        $class = is_object($spec->subject) ? $spec->subject::class : $spec->subject;
+        $method = $failure->steps[array_key_last($failure->steps)]->method;
+
+        try {
+            $reflection = new ReflectionMethod($class, $method);
+        } catch (ReflectionException) {
+            return null;
+        }
+
+        return self::relative((string) $reflection->getFileName()).':'.$reflection->getStartLine().'   '.$method.'()';
+    }
+
+    private static function explanation(Failure $failure): string
+    {
+        $rule = $failure->rule instanceof Rule && $failure->rule->check instanceof \Closure
+            ? ClosureSource::of($failure->rule->check)
+            : '';
+
+        return match ($failure->kind) {
+            FailureKind::RuleBroken => 'Rule broken: toNever('.$rule.')',
+            FailureKind::EndUpMissed => 'At the end of this path, toEndUp('.$rule.') is false.',
+            FailureKind::Stalled => sprintf(
+                'In this state %s all throw. The subject cannot move forward.',
+                self::sentenceList(array_values(array_unique(array_map(self::option(...), $failure->stalledCalls)))),
+            ),
+            FailureKind::Unexpected => sprintf(
+                '%s: %s. Not listed in mayThrow(), so this is treated as a bug.',
+                $failure->exception instanceof Throwable ? $failure->exception::class : 'Exception',
+                $failure->exception instanceof Throwable ? $failure->exception->getMessage() : '',
+            ),
+            FailureKind::BugNotFound => 'Expected a path that breaks toNever('.$rule.'), but none exists within the limits. Remove not-> if the bug is fixed.',
+            FailureKind::Refused => 'A call was refused.',
+            FailureKind::Deadlocked => 'Every running request waits for a row that another one holds, so none can continue.',
+            FailureKind::CountsUnreachable => self::unreachable($failure),
+        };
+    }
+
+    private static function unreachable(Failure $failure): string
+    {
+        $counts = array_map(
+            fn (int $times, string $method): string => sprintf('%s() exactly %d time%s', $method, $times, $times === 1 ? '' : 's'),
+            $failure->exactCalls,
+            array_keys($failure->exactCalls),
+        );
+
+        return sprintf(
+            'No path calls %s within maxSteps %d. Raise maxSteps, lower the counts, or use atMost()->times() when the call may be skipped.',
+            self::sentenceList($counts),
+            $failure->maxSteps ?? 0,
+        );
+    }
+
+    /**
+     * @param  list<string>  $items
+     */
+    private static function sentenceList(array $items): string
+    {
+        $last = array_pop($items);
+
+        return $items === [] ? (string) $last : implode(', ', $items).' and '.$last;
+    }
+
+    private static function relative(string $path): string
+    {
+        $base = getcwd().DIRECTORY_SEPARATOR;
+
+        return str_starts_with($path, $base) ? substr($path, strlen($base)) : $path;
+    }
+}

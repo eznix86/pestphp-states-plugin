@@ -1,0 +1,84 @@
+{
+    "name": "eznix86/pestphp-states-plugin",
+    "description": "Arch tests for your business rules: explores every order of calls, outside-service outcomes and refusals, and gives the shortest path to the bug.",
+    "keywords": [
+        "php",
+        "pest",
+        "plugin",
+        "testing",
+        "state-machine",
+        "model-checking",
+        "exploration"
+    ],
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "Bruno Bernard"
+        }
+    ],
+    "require": {
+        "php": "^8.4",
+        "mockery/mockery": "^1.6",
+        "pestphp/pest": "^5.0.0",
+        "pestphp/pest-plugin": "^5.0.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Eznix86\\PestStates\\": "src/"
+        },
+        "files": [
+            "src/Autoload.php"
+        ]
+    },
+    "require-dev": {
+        "orchestra/testbench": "^11.5",
+        "pestphp/pest-dev-tools": "^5.0.0"
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true,
+    "config": {
+        "sort-packages": true,
+        "preferred-install": "dist",
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        }
+    },
+    "scripts": {
+        "refacto": "rector",
+        "lint": "pint",
+        "test:refacto": "rector --dry-run",
+        "test:lint": "pint --test",
+        "test:types": "phpstan analyse --ansi",
+        "test:unit": "pest --colors=always",
+        "test:mysql": "DB_CONNECTION=mysql pest --colors=always tests/Laravel",
+        "test:mariadb": "DB_CONNECTION=mariadb pest --colors=always tests/Laravel",
+        "test:pgsql": "DB_CONNECTION=pgsql pest --colors=always tests/Laravel",
+        "test": [
+            "@test:refacto",
+            "@test:lint",
+            "@test:types",
+            "@test:unit"
+        ]
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Eznix86\\PestStates\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "pest": {
+            "plugins": [
+                "Eznix86\\PestStates\\Plugin"
+            ]
+        },
+        "laravel": {
+            "providers": [
+                "Eznix86\\PestStates\\StatesServiceProvider"
+            ]
+        }
+    },
+    "suggest": {
+        "orchestra/testbench": "Run Eloquent, concurrency and crash explorations in a package test suite",
+        "nesbot/carbon": "Needed by atTimes()"
+    }
+}

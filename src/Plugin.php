@@ -1,0 +1,62 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Eznix86\PestStates;
+
+use Eznix86\PestStates\Support\SharedStats;
+use NunoMaduro\Collision\Adapters\Phpunit\Printers\DefaultPrinter;
+use Pest\Contracts\Plugins\AddsOutput;
+use Pest\Contracts\Plugins\HandlesArguments;
+use Pest\Plugins\Concerns\HandleArguments;
+use Pest\Plugins\Parallel;
+use Symfony\Component\Console\Formatter\OutputFormatter;
+use Symfony\Component\Console\Output\OutputInterface;
+
+/**
+ * @internal
+ */
+final readonly class Plugin implements AddsOutput, HandlesArguments
+{
+    use HandleArguments;
+
+    public function __construct(private OutputInterface $output) {}
+
+    /**
+     * {@inheritDoc}
+     */
+    public function handleArguments(array $arguments): array
+    {
+        $steps = $this->popArgumentValue('--steps', $arguments);
+
+        if ($steps !== null) {
+            Settings::$stepsOverride = max(1, (int) $steps);
+        }
+
+        if ($this->hasArgument('--no-replays', $arguments)) {
+            Settings::$writeReplays = false;
+            $arguments = $this->popArgument('--no-replays', $arguments);
+        }
+
+        return $arguments;
+    }
+
+    public function addOutput(int $exitCode): int
+    {
+        $parallel = Parallel::isEnabled() && ! Parallel::isWorker();
+        $entries = $parallel ? SharedStats::collect() : (DefaultPrinter::compact() ? Stats::all() : []);
+
+        if ($entries === []) {
+            return $exitCode;
+        }
+
+        $this->output->writeln('');
+        $this->output->writeln('  <fg=gray>States explored:</>');
+
+        foreach ($entries as $entry) {
+            $this->output->writeln(sprintf('  <fg=gray>%s  %s</>', OutputFormatter::escape($entry['name']), Stats::line($entry['states'], $entry['steps'], $entry['seconds'])));
+        }
+
+        return $exitCode;
+    }
+}

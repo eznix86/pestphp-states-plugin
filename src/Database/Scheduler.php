@@ -1,0 +1,361 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Eznix86\PestStates\Database;
+
+use Closure;
+use Eznix86\PestStates\Result\Query;
+use Eznix86\PestStates\Result\QueryType;
+use Eznix86\PestStates\Result\Step;
+use Eznix86\PestStates\Run;
+use Fiber;
+use Illuminate\Database\Connection;
+use Illuminate\Database\Events\TransactionBeginning;
+use Illuminate\Database\Events\TransactionCommitted;
+use Illuminate\Database\Events\TransactionRolledBack;
+use LogicException;
+use Throwable;
+use WeakMap;
+
+final class Scheduler
+{
+    private static ?self $current = null;
+
+    /**
+     * @var WeakMap<object, true>|null
+     */
+    private static ?WeakMap $attached = null;
+
+    /**
+     * @var WeakMap<object, true>|null
+     */
+    private static ?WeakMap $listening = null;
+
+    /**
+     * @var array<int, Fiber<mixed, mixed, mixed, mixed>>
+     */
+    private array $fibers = [];
+
+    /**
+     * @var array<int, int>
+     */
+    private array $ids = [];
+
+    /**
+     * @var array<int, Statement>
+     */
+    private array $pending = [];
+
+    /**
+     * @var array<int, Throwable>
+     */
+    private array $failures = [];
+
+    /**
+     * @var array<int, list<int>>
+     */
+    private array $marks = [];
+
+    /**
+     * @var array<int, true>
+     */
+    private array $waiting = [];
+
+    /**
+     * @var array<int, true>
+     */
+    private array $stalled = [];
+
+    private readonly Locks $locks;
+
+    public function __construct(
+        private readonly Connection $connection,
+        private readonly Run $run,
+        private readonly Step $step,
+        private readonly bool $mayCrash,
+        private readonly Backend $backend,
+    ) {
+        $this->locks = new Locks;
+    }
+
+    /**
+     * @param  list<Closure(): mixed>  $requests
+     * @return array<int, Throwable>
+     */
+    public function run(array $requests): array
+    {
+        $this->backend->start($this, count($requests));
+        self::listen($this->connection);
+        self::$current = $this;
+
+        try {
+            foreach ($requests as $index => $request) {
+                $this->launch($index + 1, $request);
+            }
+
+            $this->schedule();
+        } finally {
+            self::$current = null;
+            $this->backend->finish();
+        }
+
+        return $this->failures;
+    }
+
+    public static function attach(Connection $connection, bool $queries): void
+    {
+        self::$attached ??= new WeakMap;
+
+        if (! $queries || isset(self::$attached[$connection])) {
+            return;
+        }
+
+        self::$attached[$connection] = true;
+
+        $connection->beforeExecuting(static function (string $sql, array $bindings, Connection $executing): void {
+            self::$current?->intercept($sql, $bindings, $executing);
+        });
+    }
+
+    /**
+     * @param  array<int|string, mixed>  $bindings
+     */
+    public function intercept(string $sql, array $bindings, Connection $connection): void
+    {
+        $id = $this->currentId();
+
+        if ($id === null || ! $this->backend->owns($connection)) {
+            return;
+        }
+
+        $this->pending[$id] = Statement::parse($sql, $bindings);
+        Fiber::suspend();
+    }
+
+    public function stall(): void
+    {
+        $id = $this->currentId() ?? throw new LogicException('A blocked statement must come from a request.');
+        $this->stalled[$id] = true;
+        Fiber::suspend();
+    }
+
+    public function deadlocked(string $sql): void
+    {
+        $id = $this->currentId();
+
+        if ($id !== null) {
+            $this->step->queries[] = new Query($id, QueryType::Blocked, $sql);
+        }
+    }
+
+    private static function listen(Connection $connection): void
+    {
+        $events = $connection->getEventDispatcher() ?? throw new LogicException('The database connection has no event dispatcher.');
+
+        self::$listening ??= new WeakMap;
+
+        if (isset(self::$listening[$events])) {
+            return;
+        }
+
+        self::$listening[$events] = true;
+
+        $events->listen(TransactionBeginning::class, static fn (TransactionBeginning $event) => self::$current?->transaction('begin', $event->connection));
+        $events->listen(TransactionCommitted::class, static fn (TransactionCommitted $event) => self::$current?->transaction('commit', $event->connection));
+        $events->listen(TransactionRolledBack::class, static fn (TransactionRolledBack $event) => self::$current?->transaction('rollback', $event->connection));
+    }
+
+    /**
+     * @param  Closure(): mixed  $request
+     */
+    private function launch(int $id, Closure $request): void
+    {
+        $fiber = new Fiber(function () use ($id, $request): void {
+            try {
+                $request();
+            } catch (Throwable $e) {
+                $this->failures[$id] = $e;
+            }
+        });
+
+        $this->fibers[$id] = $fiber;
+        $this->ids[spl_object_id($fiber)] = $id;
+        $this->backend->enter($id);
+        $fiber->start();
+        $this->settle($id);
+    }
+
+    private function schedule(): void
+    {
+        while (($live = $this->live()) !== []) {
+            $runnable = $this->runnable($live);
+
+            if ($runnable === []) {
+                $this->deadlock($live);
+            }
+
+            $options = $this->mayCrash ? [...$runnable, ...array_map(fn (int $id): int => -$id, $runnable)] : $runnable;
+            $event = $this->run->choose('schedule', $options);
+            assert(is_int($event));
+
+            if ($event < 0) {
+                $this->crash(-$event);
+                $this->step->schedule[] = $event;
+            } elseif ($this->resume($event)) {
+                $this->step->schedule[] = $event;
+            }
+        }
+    }
+
+    /**
+     * @param  list<int>  $live
+     * @return list<int>
+     */
+    private function runnable(array $live): array
+    {
+        $free = array_values(array_filter($live, fn (int $id): bool => ! isset($this->waiting[$id])));
+        $runnable = array_values(array_filter($free, fn (int $id): bool => ! $this->blocked($id)));
+
+        return $runnable === [] && $this->backend->probes() ? $free : $runnable;
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function live(): array
+    {
+        return array_values(array_filter(array_keys($this->fibers), fn (int $id): bool => isset($this->pending[$id])));
+    }
+
+    private function blocked(int $id): bool
+    {
+        $lock = $this->pending[$id]->lock();
+
+        return $lock instanceof Lock && $this->locks->blocks($id, $lock);
+    }
+
+    private function resume(int $id): bool
+    {
+        $statement = $this->pending[$id];
+        unset($this->pending[$id], $this->stalled[$id]);
+
+        $lock = $statement->lock();
+        $holding = $lock instanceof Lock && ($this->marks[$id] ?? []) !== [];
+
+        if ($holding) {
+            $this->locks->hold($id, $lock);
+        }
+
+        $this->backend->record($id, $statement);
+
+        $logged = count($this->step->queries);
+        $this->step->queries[] = new Query($id, $statement->type, $this->display($statement), $statement->table, $statement->locking());
+        $this->backend->enter($id);
+        $this->fibers[$id]->resume();
+
+        if (isset($this->stalled[$id])) {
+            $this->pending[$id] = $statement;
+            $this->waiting[$id] = true;
+            $this->step->queries = array_slice($this->step->queries, 0, $logged);
+
+            if ($holding) {
+                $this->locks->forget($id, $lock);
+            }
+
+            return false;
+        }
+
+        $this->settle($id);
+
+        return true;
+    }
+
+    private function crash(int $id): void
+    {
+        $statement = $this->pending[$id];
+        unset($this->pending[$id]);
+
+        $this->step->crashed = true;
+        $this->step->queries[] = new Query($id, QueryType::Crash, $this->display($statement), $statement->table);
+
+        $this->backend->abort($id, ($this->marks[$id] ?? [])[0] ?? null);
+        $this->marks[$id] = [];
+        $this->release($id);
+    }
+
+    /**
+     * @param  list<int>  $live
+     */
+    private function deadlock(array $live): never
+    {
+        foreach ($live as $id) {
+            $this->step->queries[] = new Query($id, QueryType::Blocked, $this->display($this->pending[$id]), $this->pending[$id]->table);
+        }
+
+        throw new Deadlock('No request can continue: each one waits for a row another one holds.');
+    }
+
+    private function settle(int $id): void
+    {
+        if (! $this->fibers[$id]->isTerminated()) {
+            return;
+        }
+
+        $this->marks[$id] = [];
+        $this->release($id);
+    }
+
+    private function release(int $id): void
+    {
+        $this->locks->release($id);
+        $this->waiting = [];
+    }
+
+    private function currentId(): ?int
+    {
+        $fiber = Fiber::getCurrent();
+
+        return $fiber instanceof Fiber ? ($this->ids[spl_object_id($fiber)] ?? null) : null;
+    }
+
+    private function transaction(string $kind, Connection $connection): void
+    {
+        $id = $this->currentId();
+
+        if ($id === null || ! $this->backend->owns($connection)) {
+            return;
+        }
+
+        $outermost = ($this->marks[$id] ?? []) === [];
+
+        if ($kind === 'begin') {
+            $this->marks[$id][] = $this->backend->mark();
+            if ($outermost) {
+                $this->step->queries[] = new Query($id, QueryType::Begin);
+            }
+
+            return;
+        }
+
+        $mark = array_pop($this->marks[$id]);
+
+        if ($kind === 'rollback' && $mark !== null) {
+            $this->backend->undo($id, $mark);
+        }
+
+        if ($this->marks[$id] === []) {
+            $this->release($id);
+            $this->step->queries[] = new Query($id, $kind === 'commit' ? QueryType::Commit : QueryType::Rollback);
+        }
+    }
+
+    private function display(Statement $statement): string
+    {
+        $sql = $this->connection->getQueryGrammar()->substituteBindingsIntoRawSql($statement->sql, $this->connection->prepareBindings($statement->bindings));
+        $sql = (string) preg_replace('#\s*/\*(for (?:update|share))\*/#', ' $1', $sql);
+        $sql = (string) preg_replace('/\s+returning "?id"?$/i', '', $sql);
+
+        return str_replace(['"', '`'], '', $sql);
+    }
+}

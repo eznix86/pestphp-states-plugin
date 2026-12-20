@@ -1,0 +1,95 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Eznix86\PestStates\Spec;
+
+use Eznix86\PestStates\Support\Name;
+use Illuminate\Database\Eloquent\Factories\Factory;
+
+final class Spec
+{
+    /**
+     * @var array<int|string, mixed>
+     */
+    public array $constructorArgs = [];
+
+    /**
+     * @var list<CallSpec>
+     */
+    public array $calls = [];
+
+    /**
+     * @var list<class-string<\Throwable>>
+     */
+    public array $mayThrow = [];
+
+    /**
+     * @var list<FakeSpec>
+     */
+    public array $fakes = [];
+
+    /**
+     * @var list<FakeMethod>
+     */
+    public array $helpers = [];
+
+    /**
+     * @var list<string>
+     */
+    public array $ignoring = [];
+
+    /**
+     * @var list<string>
+     */
+    public array $watching = [];
+
+    public bool $mayCrash = false;
+
+    public ?string $connection = null;
+
+    public bool $queue = false;
+
+    /**
+     * @var list<string>
+     */
+    public array $times = [];
+
+    public ?int $maxSteps = null;
+
+    public ?int $maxStates = null;
+
+    /**
+     * @var list<Rule>
+     */
+    public array $rules = [];
+
+    public string $testFile = '';
+
+    public string $testName = '';
+
+    public int $testLine = 0;
+
+    public function __construct(public readonly string|object $subject) {}
+
+    public function subjectName(): string
+    {
+        $class = match (true) {
+            $this->subject instanceof Factory => $this->subject->modelName(),
+            is_object($this->subject) => $this->subject::class,
+            default => $this->subject,
+        };
+
+        return Name::short($class);
+    }
+
+    public function isRefusal(\Throwable $e): bool
+    {
+        return array_any($this->mayThrow, fn (string $class): bool => $e instanceof $class);
+    }
+
+    public function hasRule(RuleKind $kind): bool
+    {
+        return array_any($this->rules, fn (Rule $rule): bool => $rule->kind === $kind);
+    }
+}

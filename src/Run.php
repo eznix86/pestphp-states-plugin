@@ -1,0 +1,167 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Eznix86\PestStates;
+
+use Eznix86\PestStates\Result\FakeCall;
+use LogicException;
+use Throwable;
+
+class Run
+{
+    /**
+     * @var list<int>
+     */
+    private array $taken = [];
+
+    /**
+     * @var list<array{position: int, count: int, step: int}>
+     */
+    private array $defaults = [];
+
+    /**
+     * @var list<FakeCall>
+     */
+    private array $fakeCalls = [];
+
+    private int $cursor = 0;
+
+    private int $step = 0;
+
+    /**
+     * @param  list<int>  $prefix
+     */
+    public function __construct(private readonly array $prefix = []) {}
+
+    public function exhausted(): bool
+    {
+        return $this->cursor >= count($this->prefix);
+    }
+
+    public function chooseIndex(string $label, int $count): int
+    {
+        $index = $this->choose($label, range(0, $count - 1));
+
+        return is_int($index) ? $index : throw new LogicException(sprintf('Choice [%s] did not give an index.', $label));
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $available
+     */
+    public function chooseCall(array $available): int
+    {
+        return $this->chooseIndex('call', count($available));
+    }
+
+    /**
+     * @param  list<string>  $options
+     */
+    public function chooseText(string $label, array $options): string
+    {
+        $choice = $this->choose($label, $options);
+
+        return is_string($choice) ? $choice : throw new LogicException(sprintf('Choice [%s] did not give text.', $label));
+    }
+
+    /**
+     * @param  list<mixed>  $options
+     */
+    public function choose(string $label, array $options): mixed
+    {
+        $count = count($options);
+
+        if ($count === 0) {
+            throw new LogicException(sprintf('Choice [%s] has no options.', $label));
+        }
+
+        $index = $this->prefix[$this->cursor] ?? 0;
+
+        if ($index >= $count) {
+            throw new LogicException(sprintf('Choice [%s] changed between replays: option %d of %d. The subject is not deterministic.', $label, $index, $count));
+        }
+
+        if ($this->exhausted()) {
+            $this->defaults[] = ['position' => $this->cursor, 'count' => $count, 'step' => $this->step];
+        }
+
+        $this->taken[] = $index;
+        $this->cursor++;
+
+        return $options[$index];
+    }
+
+    /**
+     * @param  class-string  $class
+     * @param  list<mixed>  $outcomes
+     * @param  list<mixed>  $arguments
+     */
+    public function fake(string $class, string $method, array $outcomes, array $arguments): mixed
+    {
+        $outcome = $this->choose(self::label($class, $method), $outcomes);
+        $site = $this->callSite();
+
+        $this->fakeCalls[] = new FakeCall($class, $method, $arguments, $outcome, $site['file'], $site['line']);
+
+        if ($outcome instanceof Throwable) {
+            throw $outcome;
+        }
+
+        return $outcome;
+    }
+
+    public static function label(string $class, string $method): string
+    {
+        return $class.'::'.$method;
+    }
+
+    public function beginStep(): void
+    {
+        $this->step++;
+        $this->fakeCalls = [];
+    }
+
+    /**
+     * @return list<FakeCall>
+     */
+    public function fakeCalls(): array
+    {
+        return $this->fakeCalls;
+    }
+
+    /**
+     * @return list<int>
+     */
+    public function taken(): array
+    {
+        return $this->taken;
+    }
+
+    /**
+     * @return list<array{position: int, count: int, step: int}>
+     */
+    public function defaults(): array
+    {
+        return $this->defaults;
+    }
+
+    /**
+     * @return array{file: string, line: int}
+     */
+    private function callSite(): array
+    {
+        $own = __DIR__.DIRECTORY_SEPARATOR;
+
+        foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS) as $frame) {
+            $file = $frame['file'] ?? null;
+
+            if ($file === null || str_starts_with($file, $own) || str_contains($file, DIRECTORY_SEPARATOR.'vendor'.DIRECTORY_SEPARATOR)) {
+                continue;
+            }
+
+            return ['file' => $file, 'line' => $frame['line'] ?? 0];
+        }
+
+        return ['file' => '', 'line' => 0];
+    }
+}
