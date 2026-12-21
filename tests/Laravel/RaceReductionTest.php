@@ -79,14 +79,14 @@ it('explores far fewer paths for three unlocked requests', function () {
     $full = raceRun('purchase', 3, false);
     $reduced = raceRun('purchase', 3, true);
 
-    expect($full['paths'])->toBe(703)->and($reduced['paths'])->toBe(104);
+    expect($full['paths'])->toBe(703)->and($reduced['paths'])->toBe(72);
 });
 
 it('explores fewer paths for three requests in a transaction', function () {
     $full = raceRun('transactionalPurchase', 3, false);
     $reduced = raceRun('transactionalPurchase', 3, true);
 
-    expect($full['paths'])->toBe(133)->and($reduced['paths'])->toBe(67);
+    expect($full['paths'])->toBe(133)->and($reduced['paths'])->toBe(64);
 });
 
 it('finds the same deadlock', function (int $requests) {
@@ -117,4 +117,13 @@ it('does not order requests that touch different rows of one table', function ()
     $reduced = raceRun('bump', 3, true, $stocks);
 
     expect($reduced['ends'])->toBe($full['ends'])->not->toBe([])->and($reduced['paths'])->toBeLessThan($full['paths']);
+});
+
+it('keeps both orders of requests that change the same static after touching different rows', function () {
+    DB::table('products')->insert(['stock' => 1]);
+    $last = fn (): string => (string) Product::$last;
+    $full = raceRun('stamp', 2, false, $last);
+    $reduced = raceRun('stamp', 2, true, $last);
+
+    expect($full['ends'])->toBe(['1', '2'])->and($reduced['ends'])->toBe($full['ends']);
 });

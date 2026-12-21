@@ -193,6 +193,8 @@ Lock the row with ->lockForUpdate() inside DB::transaction().
 
 A request sees its own writes and the rows other requests committed. It does not see rows another request wrote and has not committed (read committed). Queries of different requests that touch different tables or different rows by id are tried in one order only, so races stay cheap.
 
+As in production, each request gets its own copy of the subject and its own container singletons. Only the database and the fakes are shared. Static properties are shared too: a request that changes one is tried in every order against the others.
+
 By default, the requests share one connection and the locks are simulated. This works on SQLite, MySQL, MariaDB and PostgreSQL. To let the database itself handle isolation and locks, give each request its own connection:
 
 ```php
@@ -335,7 +337,6 @@ A passing test shows the size of its exploration:
 - **Your rules are the check.** A rule you did not write is never checked. Coverage notes show what the rules never reached.
 - **Cost.** Time grows with the number of paths. Keep `maxSteps` small, give few values, or use `--random`.
 - **Simulated races.** Without `onConnection()`, requests see only committed rows (read committed). They do not model repeatable read, gap locks or snapshot errors. Use `onConnection()` for those.
-- **Requests share the database only.** Requests that share other state in the same process, such as a property of the service, are not told apart.
 
 Out of scope: several servers, external caches, and Redis locks that expire.
 

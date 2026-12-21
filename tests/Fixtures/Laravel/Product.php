@@ -29,6 +29,8 @@ final class Product extends Model
 
     public static int $turn = 0;
 
+    public static int $last = 0;
+
     protected $guarded = [];
 
     /**
@@ -84,6 +86,13 @@ final class Product extends Model
     public function bump(): void
     {
         DB::transaction(fn () => self::query()->whereKey(1 + (self::$turn++ % 2))->increment('stock'));
+    }
+
+    public function stamp(): void
+    {
+        $row = 1 + (self::$turn++ % 2);
+        self::query()->whereKey($row)->increment('stock');
+        self::$last = $row;
     }
 
     public function lockEither(): void

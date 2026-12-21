@@ -193,7 +193,7 @@ final class Explorer
             $run = new Run($item->prefix);
             $outcome = $this->replay($run);
             $this->coverage->absorb($run);
-            $paths++;
+            $paths += $outcome->status === Status::Pruned ? 0 : 1;
             $node = $item->node === null ? null : $nodes[$item->node];
 
             if ($outcome->status === Status::Failed) {

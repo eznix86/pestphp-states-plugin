@@ -80,6 +80,13 @@ final class DatabaseStore implements Store
      */
     private array $instances = [];
 
+    /**
+     * @var array<array-key, mixed>
+     */
+    private array $scoped = [];
+
+    private ?FakeBinder $binder = null;
+
     private bool $started = false;
 
     public function __construct(private readonly bool $reduceRaces = true) {}
@@ -119,10 +126,11 @@ final class DatabaseStore implements Store
         $this->mockery = Mocks::container();
         $this->instances = $this->containerInstances();
 
-        $binder = new FakeBinder($run);
+        $binder = $this->binder = new FakeBinder($run);
         $this->bindFakes($spec, $binder);
         $this->bindQueue($spec);
         $this->clock = $spec->times === [] && ! $spec->queue ? null : new Clock;
+        $this->scoped = $this->containerInstances();
         $subject = $spec->subject;
 
         if ($subject instanceof Factory) {
@@ -139,7 +147,8 @@ final class DatabaseStore implements Store
     public function call(Step $step): void
     {
         $this->clock?->apply($step);
-        $requests = array_map(fn (): Closure => $this->request($step), range(1, $step->times));
+        $scope = new Scope($this->app, $this->scoped, new SharedState($this->scoped));
+        $requests = array_map(fn (int $id): Closure => $this->request($step, $scope, $id), range(1, $step->times));
 
         if ($step->times === 1 && ! $this->spec->mayCrash) {
             $requests[0]();
@@ -148,7 +157,7 @@ final class DatabaseStore implements Store
         }
 
         $backend = $this->real instanceof RealConnections ? new RealBackend($this->real) : new SimulatedBackend($this->connection);
-        $failures = (new Scheduler($this->connection, $this->run, $step, $this->spec->mayCrash, $backend, $this->reduceRaces && ! $this->spec->queue))->run($requests);
+        $failures = (new Scheduler($this->connection, $this->run, $step, $this->spec->mayCrash, $backend, $scope, $this->reduceRaces && ! $this->spec->queue))->run($requests);
         $this->queue?->dropDeferred();
 
         foreach ($failures as $failure) {
@@ -216,6 +225,8 @@ final class DatabaseStore implements Store
         $this->clock = null;
         $this->model = null;
         $this->service = null;
+        $this->binder = null;
+        $this->scoped = [];
         $this->mockery?->mockery_close();
         $this->mockery = null;
     }
@@ -279,7 +290,7 @@ final class DatabaseStore implements Store
         });
     }
 
-    private function request(Step $step): Closure
+    private function request(Step $step, Scope $scope, int $id): Closure
     {
         if ($step->job !== null) {
             $queue = $this->queue ?? throw new LogicException('withQueue() is not on, so there is no job to run.');
@@ -292,9 +303,29 @@ final class DatabaseStore implements Store
             };
         }
 
-        $target = $this->model instanceof Model ? $this->fresh($this->model) : $this->service();
+        $target = $this->targetOf($step, $scope, $id);
 
         return fn (): mixed => MethodCall::invoke($target, $step->method, $step->arguments);
+    }
+
+    private function targetOf(Step $step, Scope $scope, int $id): object
+    {
+        if ($this->model instanceof Model) {
+            return $this->fresh($this->model);
+        }
+
+        return $step->times === 1 ? $this->service() : $scope->within($id, fn (): object => $this->rebuilt());
+    }
+
+    private function rebuilt(): object
+    {
+        $subject = $this->spec->subject;
+
+        if (is_object($subject)) {
+            return Clones::of($subject);
+        }
+
+        return $this->build($this->spec, $this->binder ?? throw new LogicException('The store was not started.'));
     }
 
     private function service(): object

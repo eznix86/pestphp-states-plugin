@@ -73,7 +73,7 @@ final class Scheduler
     private readonly ?Simulation $simulation;
 
     /**
-     * @var array{fiber: int, footprints: array<int, Footprint>}|null
+     * @var array{fiber: int, footprints: array<int, Footprint>, changed: bool}|null
      */
     private ?array $previous = null;
 
@@ -83,6 +83,7 @@ final class Scheduler
         private readonly Step $step,
         private readonly bool $mayCrash,
         private readonly Backend $backend,
+        private readonly Isolation $isolation,
         private readonly bool $reduce = false,
     ) {
         $this->locks = new Locks;
@@ -107,6 +108,7 @@ final class Scheduler
             $this->schedule();
         } finally {
             self::$current = null;
+            $this->isolation->leave();
             $this->backend->finish();
         }
 
@@ -200,6 +202,7 @@ final class Scheduler
         $this->fibers[$id] = $fiber;
         $this->ids[spl_object_id($fiber)] = $id;
         $this->backend->enter($id);
+        $this->isolation->enter($id);
         $fiber->start();
         $this->settle($id);
     }
@@ -213,43 +216,51 @@ final class Scheduler
                 $this->deadlock($live);
             }
 
-            $allowed = $this->canonical($runnable);
+            $covered = $this->covered($runnable);
+            $allowed = [...array_values(array_diff($runnable, $covered)), ...$covered];
             $options = $this->mayCrash ? [...$allowed, ...array_map(fn (int $id): int => -$id, $runnable)] : $allowed;
-
-            if ($options === []) {
-                throw new Pruned('Another order of the same queries covers this one.');
-            }
 
             $event = $this->run->choose('schedule', $options);
             assert(is_int($event));
-            $this->previous = $this->reduce && $this->run->reduces() && $event > 0 ? ['fiber' => $event, 'footprints' => $this->footprints($runnable)] : null;
+            $preceding = $this->previous;
+            $this->previous = $this->reduce && $this->run->reduces() && $event > 0 ? ['fiber' => $event, 'footprints' => $this->footprints($runnable), 'changed' => false] : null;
 
             if ($event < 0) {
                 $this->crash(-$event);
                 $this->step->schedule[] = $event;
             } elseif ($this->resume($event)) {
                 $this->step->schedule[] = $event;
+
+                if (in_array($event, $covered, true) && self::quiet($preceding) && self::quiet($this->previous)) {
+                    throw new Pruned('Another order of the same queries covers this one.');
+                }
             }
         }
+    }
+
+    /**
+     * @param  array{fiber: int, footprints: array<int, Footprint>, changed: bool}|null  $transition
+     */
+    private static function quiet(?array $transition): bool
+    {
+        return $transition !== null && ! $transition['changed'];
     }
 
     /**
      * @param  list<int>  $runnable
      * @return list<int>
      */
-    private function canonical(array $runnable): array
+    private function covered(array $runnable): array
     {
         $previous = $this->previous;
 
-        if ($previous === null) {
-            return $runnable;
+        if ($previous === null || ! self::quiet($previous)) {
+            return [];
         }
 
-        return array_values(array_filter($runnable, fn (int $id): bool => ! (
-            $id < $previous['fiber']
+        return array_values(array_filter($runnable, fn (int $id): bool => $id < $previous['fiber']
             && isset($previous['footprints'][$id])
-            && $previous['footprints'][$id]->commutesWith($previous['footprints'][$previous['fiber']])
-        )));
+            && $previous['footprints'][$id]->commutesWith($previous['footprints'][$previous['fiber']])));
     }
 
     /**
@@ -309,7 +320,10 @@ final class Scheduler
         $logged = count($this->step->queries);
         $this->step->queries[] = new Query($id, $statement->type, $this->display($statement), $statement->table, $statement->locking());
         $this->backend->enter($id);
+        $this->isolation->enter($id);
         $resume = fn () => $this->fibers[$id]->resume();
+        $watching = $this->previous !== null;
+        $before = $watching ? $this->isolation->shared() : '';
 
         if ($this->simulation instanceof Simulation) {
             $this->simulation->execute($id, $statement, ($this->marks[$id] ?? []) !== [], $resume);
@@ -327,6 +341,10 @@ final class Scheduler
             }
 
             return false;
+        }
+
+        if ($this->previous !== null) {
+            $this->previous['changed'] = $this->isolation->shared() !== $before;
         }
 
         $this->settle($id);
