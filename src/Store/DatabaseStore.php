@@ -92,6 +92,8 @@ final class DatabaseStore implements Store
 
     private bool $started = false;
 
+    private ?Rewind $rewind = null;
+
     private readonly Touches $touches;
 
     public function __construct(private readonly bool $reduceRaces = true)
@@ -140,6 +142,7 @@ final class DatabaseStore implements Store
         $this->clock = $spec->times === [] && ! $spec->queue ? null : new Clock;
         $this->share($spec);
         $this->scoped = $this->containerInstances();
+        $this->rewind = new Rewind((new SharedState($this->scoped))->tracked());
         $subject = $spec->subject;
 
         if ($subject instanceof Factory) {
@@ -230,6 +233,8 @@ final class DatabaseStore implements Store
             Facade::clearResolvedInstance('queue');
         }
 
+        $this->rewind?->restore();
+        $this->rewind = null;
         $this->clock?->restore();
         $this->clock = null;
         $this->model = null;

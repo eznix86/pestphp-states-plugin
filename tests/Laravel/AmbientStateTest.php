@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Eznix86\PestStates\Store\Rewind;
 use Eznix86\PestStates\Store\SharedState;
 use Eznix86\PestStates\Store\Touches;
 use Illuminate\Support\Facades\Cache;
@@ -57,4 +58,20 @@ it('changes when a cache event was counted', function () {
     $touches->count++;
 
     expect($state->fingerprint())->not->toBe($before);
+});
+
+it('puts back the cache and the session of a path when it rewinds them', function () {
+    $state = ambient();
+    Cache::put('known', 1);
+    session()->put('known', 1);
+    $rewind = new Rewind($state->tracked());
+    $before = $state->fingerprint();
+
+    Cache::put('known', 2);
+    Cache::put('another', 1);
+    session()->put('known', 2);
+    $changed = $state->fingerprint();
+    $rewind->restore();
+
+    expect($changed)->not->toBe($before)->and($state->fingerprint())->toBe($before)->and(Cache::get('known'))->toBe(1)->and(session()->get('known'))->toBe(1);
 });

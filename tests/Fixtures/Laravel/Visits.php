@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Eznix86\PestStates\Tests\Fixtures\Laravel;
 
+use Illuminate\Support\Facades\Cache;
+
 final class Visits
 {
     private int $seen = 0;
@@ -36,5 +38,21 @@ final class Visits
     public function late(): void
     {
         Purchase::query()->create(['product_id' => app('late') instanceof Tally ? 1 : 0]);
+    }
+
+    public function mark(int $round): void
+    {
+        Purchase::query()->create(['product_id' => Cache::add('mark', $round) ? 1 : 2]);
+    }
+
+    public function seed(string $mode): void
+    {
+        if ($mode === 'forget') {
+            Cache::forget('seed');
+
+            return;
+        }
+
+        Purchase::query()->create(['product_id' => Cache::get('seed', 0)]);
     }
 }

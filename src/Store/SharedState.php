@@ -65,6 +65,32 @@ final class SharedState
     }
 
     /**
+     * @return list<object>
+     */
+    public function tracked(): array
+    {
+        $objects = array_values($this->singletons);
+
+        foreach ([$this->caches, $this->sessions] as $manager) {
+            if (is_object($manager)) {
+                $objects[] = $manager;
+            }
+        }
+
+        foreach ($this->inMemory() as $stores) {
+            foreach ($stores as $store) {
+                $objects[] = $store;
+
+                if ($store instanceof Session) {
+                    $objects[] = $store->getHandler();
+                }
+            }
+        }
+
+        return $objects;
+    }
+
+    /**
      * @return array<string, array<array-key, object>>
      */
     private function inMemory(): array
