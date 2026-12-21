@@ -18,7 +18,6 @@ use Eznix86\PestStates\Queue\CapturedQueue;
 use Eznix86\PestStates\Queue\JobRunner;
 use Eznix86\PestStates\Result\Step;
 use Eznix86\PestStates\Run;
-use Eznix86\PestStates\Settings;
 use Eznix86\PestStates\Spec\Spec;
 use Eznix86\PestStates\Support\MethodCall;
 use Eznix86\PestStates\Support\Mocks;
@@ -37,7 +36,6 @@ use LogicException;
 use Mockery\Container as Mockery;
 use Mockery\MockInterface;
 use ReflectionClass;
-use ReflectionNamedType;
 use ReflectionProperty;
 use Throwable;
 
@@ -84,6 +82,8 @@ final class DatabaseStore implements Store
 
     private bool $started = false;
 
+    public function __construct(private readonly bool $reduceRaces = true) {}
+
     public function start(Spec $spec, Run $run): void
     {
         $this->stop();
@@ -119,7 +119,8 @@ final class DatabaseStore implements Store
         $this->mockery = Mocks::container();
         $this->instances = $this->containerInstances();
 
-        $this->bindFakes($spec, $run);
+        $binder = new FakeBinder($run);
+        $this->bindFakes($spec, $binder);
         $this->bindQueue($spec);
         $this->clock = $spec->times === [] && ! $spec->queue ? null : new Clock;
         $subject = $spec->subject;
@@ -129,7 +130,7 @@ final class DatabaseStore implements Store
         } elseif (is_object($subject)) {
             $this->service = Clones::of($subject);
         } else {
-            $this->service = $this->build($spec, $run);
+            $this->service = $this->build($spec, $binder);
         }
 
         $this->tables = Tables::of($this->connection, $this->model, $spec->watching, $spec->ignoring, $this->identities);
@@ -147,7 +148,7 @@ final class DatabaseStore implements Store
         }
 
         $backend = $this->real instanceof RealConnections ? new RealBackend($this->real) : new SimulatedBackend($this->connection);
-        $failures = (new Scheduler($this->connection, $this->run, $step, $this->spec->mayCrash, $backend, Settings::$reduceRaces && ! $this->spec->queue && $this->run->reduces()))->run($requests);
+        $failures = (new Scheduler($this->connection, $this->run, $step, $this->spec->mayCrash, $backend, $this->reduceRaces && ! $this->spec->queue && $this->run->reduces()))->run($requests);
         $this->queue?->dropDeferred();
 
         foreach ($failures as $failure) {
@@ -324,22 +325,12 @@ final class DatabaseStore implements Store
         return $this->app->make(DatabaseManager::class)->connection($name);
     }
 
-    private function bindFakes(Spec $spec, Run $run): void
+    private function bindFakes(Spec $spec, FakeBinder $binder): void
     {
         foreach ($spec->fakes as $fake) {
             $mock = $this->mockery?->mock($fake->class);
             assert($mock instanceof MockInterface);
-
-            foreach ($fake->methods as $method) {
-                $outcomes = $method->outcomes;
-                $class = $fake->class;
-                $name = $method->name;
-
-                $mock->shouldReceive($name)->andReturnUsing(
-                    fn (mixed ...$arguments): mixed => $run->fake($class, $name, $outcomes, array_values($arguments))
-                );
-            }
-
+            $binder->bind($mock, $fake->class, $fake->methods);
             $this->app->instance($fake->class, $mock);
         }
     }
@@ -354,31 +345,18 @@ final class DatabaseStore implements Store
         return is_array($instances) ? $instances : [];
     }
 
-    /**
-     * @param  class-string  $class
-     * @param  array<int|string, mixed>  $given
-     * @return list<mixed>
-     */
-    private function containerArguments(string $class, array $given): array
+    private function resolve(string $type): ?object
     {
-        $arguments = [];
-
-        foreach ((new ReflectionClass($class))->getConstructor()?->getParameters() ?? [] as $position => $parameter) {
-            $type = $parameter->getType();
-
-            $arguments[] = match (true) {
-                array_key_exists($position, $given) => $given[$position],
-                array_key_exists($parameter->getName(), $given) => $given[$parameter->getName()],
-                $type instanceof ReflectionNamedType && ! $type->isBuiltin() => $this->app->make($type->getName()),
-                $parameter->isDefaultValueAvailable() => $parameter->getDefaultValue(),
-                default => throw new InvalidArgumentException(sprintf('Cannot build [%s]: no value for constructor parameter $%s. Pass it with with(), or fake its type.', $class, $parameter->getName())),
-            };
+        if (! $this->app->bound($type) && (! class_exists($type) || ! (new ReflectionClass($type))->isInstantiable())) {
+            return null;
         }
 
-        return $arguments;
+        $service = $this->app->make($type);
+
+        return is_object($service) ? $service : null;
     }
 
-    private function build(Spec $spec, Run $run): object
+    private function build(Spec $spec, FakeBinder $binder): object
     {
         $class = $spec->subject;
         assert(is_string($class));
@@ -391,18 +369,11 @@ final class DatabaseStore implements Store
             return $this->app->make($class, $this->named($class, $spec->constructorArgs));
         }
 
-        $mock = $this->mockery?->mock($class, $this->containerArguments($class, $spec->constructorArgs));
+        $autowire = new Autowire($this->resolve(...));
+        $mock = $this->mockery?->mock($class, $autowire->arguments($class, $spec->constructorArgs));
         assert($mock instanceof MockInterface);
         $mock->makePartial()->shouldAllowMockingProtectedMethods();
-
-        foreach ($spec->helpers as $helper) {
-            $outcomes = $helper->outcomes;
-            $name = $helper->name;
-
-            $mock->shouldReceive($name)->andReturnUsing(
-                fn (mixed ...$arguments): mixed => $run->fake($class, $name, $outcomes, array_values($arguments))
-            );
-        }
+        $binder->bind($mock, $class, $spec->helpers);
 
         return $mock;
     }

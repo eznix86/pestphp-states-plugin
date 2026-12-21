@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Eznix86\PestStates;
 
 use Closure;
-use Eznix86\PestStates\Database\RealConnections;
 use Eznix86\PestStates\Report\Hints;
 use Eznix86\PestStates\Report\ReplayWriter;
 use Eznix86\PestStates\Report\Trace;
@@ -18,18 +17,19 @@ use Eznix86\PestStates\Spec\FakeSpec;
 use Eznix86\PestStates\Spec\Rule;
 use Eznix86\PestStates\Spec\RuleKind;
 use Eznix86\PestStates\Spec\Spec;
+use Eznix86\PestStates\Spec\SpecSetters;
+use Eznix86\PestStates\Support\Entry;
 use LogicException;
 use PHPUnit\Framework\Assert;
 use PHPUnit\Framework\ExpectationFailedException;
-use Throwable;
 
 final class Builder
 {
+    use SpecSetters;
+
     private ?CallSpec $lastCall = null;
 
     private ?FakeMethod $lastHelper = null;
-
-    private ?Closure $pendingWhen = null;
 
     private bool $armed = true;
 
@@ -111,19 +111,6 @@ final class Builder
         return $this;
     }
 
-    public function mayThrow(string ...$classes): self
-    {
-        foreach ($classes as $class) {
-            if (! is_a($class, Throwable::class, true)) {
-                throw new LogicException(sprintf('mayThrow() takes exception classes, [%s] is not one.', $class));
-            }
-
-            $this->spec->mayThrow[] = $class;
-        }
-
-        return $this;
-    }
-
     /**
      * @param  class-string  $class
      * @param  Closure(FakeSpec): mixed  $define
@@ -169,31 +156,6 @@ final class Builder
         return $this;
     }
 
-    public function watching(string ...$tables): self
-    {
-        array_push($this->spec->watching, ...array_values($tables));
-
-        return $this;
-    }
-
-    public function onConnection(string $name): self
-    {
-        if (Laravel::active()) {
-            RealConnections::assertSupported(Laravel::app(), $name);
-        }
-
-        $this->spec->connection = $name;
-
-        return $this;
-    }
-
-    public function withQueue(): self
-    {
-        $this->spec->queue = true;
-
-        return $this;
-    }
-
     public function atTimes(string ...$times): self
     {
         if ($times === []) {
@@ -205,13 +167,6 @@ final class Builder
         }
 
         array_push($this->spec->times, ...array_values($times));
-
-        return $this;
-    }
-
-    public function mayCrash(): self
-    {
-        $this->spec->mayCrash = true;
 
         return $this;
     }
@@ -251,21 +206,6 @@ final class Builder
     public function toNever(Closure $check, bool $negated = false): self
     {
         $this->spec->rules[] = new Rule(RuleKind::Never, $check, negated: $negated);
-
-        return $this;
-    }
-
-    public function whenever(Closure $condition): self
-    {
-        $this->pendingWhen = $condition;
-
-        return $this;
-    }
-
-    public function toEndUp(Closure $check): self
-    {
-        $this->spec->rules[] = new Rule(RuleKind::EndUp, $check, $this->pendingWhen);
-        $this->pendingWhen = null;
 
         return $this;
     }
@@ -325,9 +265,7 @@ final class Builder
             throw new LogicException('This exploration has no rules. End the chain with toNever(), toEndUp() or toNeverStall().');
         }
 
-        if ($this->pendingWhen instanceof Closure) {
-            throw new LogicException('whenever() must be followed by toEndUp().');
-        }
+        $this->assertNoDanglingWhen();
 
         if ($this->spec->calls === []) {
             throw new LogicException('This exploration has no calls. Add canReceive() with the methods to try.');
@@ -335,14 +273,16 @@ final class Builder
 
         $this->defineFakes();
 
+        $folders = Settings::folders();
         $maxSteps = Settings::maxSteps($this->spec->testFile, $this->spec->maxSteps);
-        $result = (new Explorer($this->spec, Stores::for($this->spec), $maxSteps, Settings::maxStates($this->spec->testFile, $this->spec->maxStates), Settings::walks()))->explore();
+        $guard = SizeGuard::forIni($folders->maxStates($this->spec->testFile, $this->spec->maxStates));
+        $result = (new Explorer($this->spec, Stores::for($this->spec), $maxSteps, $guard, Settings::walks()))->explore();
 
-        if (! $result->failure instanceof Failure && $result->notes !== [] && Settings::strict($this->spec->testFile, $this->spec->strict)) {
+        if (! $result->failure instanceof Failure && $result->notes !== [] && $folders->strict($this->spec->testFile, $this->spec->strict)) {
             $result = new Result(new Failure(FailureKind::Uncovered, [], notes: $result->notes), $result->states, $result->steps, $result->seconds, $result->complete, $result->paths, $result->seed);
         }
 
-        Stats::record($this->spec->testName, $result->states, $result->steps, $result->seconds, $result->complete, $result->paths, $result->seed, $result->notes);
+        Stats::record(new Entry($this->spec->testName, $result->states, $result->steps, $result->seconds, $result->complete, $result->seed, $result->notes));
 
         if (! $result->failure instanceof Failure) {
             Assert::assertNull($result->failure);

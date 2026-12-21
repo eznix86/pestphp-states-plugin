@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use Eznix86\PestStates\Settings;
-use Eznix86\PestStates\Stats;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Order;
 use Eznix86\PestStates\Tests\Fixtures\PaymentGateway;
 
@@ -20,12 +19,12 @@ it('says bounded while a queued job still waits when the steps run out', functio
     Settings::$stepsOverride = 1;
     checkoutWithAJob()();
 
-    expect(Stats::all()[array_key_last(Stats::all())]['complete'])->toBeFalse();
+    expect(lastExploration()->complete)->toBeFalse();
 });
 
 it('says complete once every queued job had its turn', function (int $steps) {
     Settings::$stepsOverride = $steps;
     checkoutWithAJob()();
 
-    expect(Stats::all()[array_key_last(Stats::all())]['complete'])->toBeTrue();
+    expect(lastExploration()->complete)->toBeTrue();
 })->with([3, 4, 10]);

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Eznix86\PestStates;
 
 use Closure;
-use Eznix86\PestStates\Database\RealConnections;
 use Eznix86\PestStates\Report\Trace;
 use Eznix86\PestStates\Result\Failure;
 use Eznix86\PestStates\Result\FailureKind;
@@ -18,6 +17,7 @@ use Eznix86\PestStates\Spec\FakeSpec;
 use Eznix86\PestStates\Spec\Rule;
 use Eznix86\PestStates\Spec\RuleKind;
 use Eznix86\PestStates\Spec\Spec;
+use Eznix86\PestStates\Spec\SpecSetters;
 use Eznix86\PestStates\Store\Store;
 use LogicException;
 use PHPUnit\Framework\Assert;
@@ -25,6 +25,8 @@ use PHPUnit\Framework\ExpectationFailedException;
 
 final class Replay
 {
+    use SpecSetters;
+
     private readonly Spec $spec;
 
     /**
@@ -42,8 +44,6 @@ final class Replay
      */
     private array $outcomes = [];
 
-    private ?Closure $pendingWhen = null;
-
     private bool $armed = true;
 
     public function __construct(mixed $subject)
@@ -53,7 +53,7 @@ final class Replay
         }
 
         $this->spec = new Spec($subject);
-        $this->spec->testFile = Location::testFile();
+        $this->spec->testFile = Location::callerFrame()['file'];
         $this->spec->testName = 'replay';
     }
 
@@ -118,13 +118,6 @@ final class Replay
         return $this;
     }
 
-    public function withQueue(): self
-    {
-        $this->spec->queue = true;
-
-        return $this;
-    }
-
     public function concurrently(int $requests): self
     {
         $this->script[array_key_last($this->script) ?? throw new LogicException('concurrently() must come right after call().')]['times'] = $requests;
@@ -143,59 +136,9 @@ final class Replay
         return $this;
     }
 
-    public function watching(string ...$tables): self
-    {
-        array_push($this->spec->watching, ...array_values($tables));
-
-        return $this;
-    }
-
-    public function onConnection(string $name): self
-    {
-        if (Laravel::active()) {
-            RealConnections::assertSupported(Laravel::app(), $name);
-        }
-
-        $this->spec->connection = $name;
-
-        return $this;
-    }
-
-    public function mayCrash(): self
-    {
-        $this->spec->mayCrash = true;
-
-        return $this;
-    }
-
-    /**
-     * @param  class-string<\Throwable>  ...$classes
-     */
-    public function mayThrow(string ...$classes): self
-    {
-        array_push($this->spec->mayThrow, ...$classes);
-
-        return $this;
-    }
-
     public function toNever(Closure $check): self
     {
         $this->spec->rules[] = new Rule(RuleKind::Never, $check);
-
-        return $this;
-    }
-
-    public function whenever(Closure $condition): self
-    {
-        $this->pendingWhen = $condition;
-
-        return $this;
-    }
-
-    public function toEndUp(Closure $check): self
-    {
-        $this->spec->rules[] = new Rule(RuleKind::EndUp, $check, $this->pendingWhen);
-        $this->pendingWhen = null;
 
         return $this;
     }
@@ -216,6 +159,8 @@ final class Replay
 
     private function run(): void
     {
+        $this->assertNoDanglingWhen();
+
         $calls = [...$this->script, ...$this->probes];
         $keys = $this->keys($calls);
         $scripted = array_slice($keys, 0, count($this->script));
@@ -247,7 +192,7 @@ final class Replay
             return;
         }
 
-        $unless = $this->firstRule(RuleKind::Stall)?->check;
+        $unless = $this->spec->firstRule(RuleKind::Stall)?->check;
 
         if ($unless instanceof Closure && $this->terminal($unless, $scripted)) {
             return;
@@ -268,17 +213,6 @@ final class Replay
      * @var list<Step>
      */
     private array $lastSteps = [];
-
-    private function firstRule(RuleKind $kind): ?Rule
-    {
-        foreach ($this->spec->rules as $rule) {
-            if ($rule->kind === $kind) {
-                return $rule;
-            }
-        }
-
-        return null;
-    }
 
     /**
      * @param  list<int|array{class: string, position: int}>  $scripted

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Eznix86\PestStates\Database;
 
-use Closure;
 use Illuminate\Database\Connection;
 
 final class RealBackend implements Backend
@@ -20,7 +19,7 @@ final class RealBackend implements Backend
     {
         foreach (range(1, $requests) as $id) {
             $connection = $this->real->request();
-            $connection->beforeExecuting(static fn (string $sql, array $bindings, Connection $executing) => $scheduler->intercept($sql, $bindings, $executing));
+            Scheduler::attach($connection);
 
             assert($connection instanceof ProbingMySqlConnection || $connection instanceof ProbingMariaDbConnection || $connection instanceof ProbingPostgresConnection);
             $connection->onBlocked = $scheduler->stall(...);
@@ -39,27 +38,6 @@ final class RealBackend implements Backend
     {
         return in_array($connection, $this->requests, true);
     }
-
-    public function mark(): int
-    {
-        return 0;
-    }
-
-    public function execute(int $id, Statement $statement, bool $transactional, Closure $run): void
-    {
-        $run();
-    }
-
-    public function footprint(int $id, Statement $statement): Footprint
-    {
-        return Footprint::unknown();
-    }
-
-    public function commit(int $id): void {}
-
-    public function executed(): void {}
-
-    public function undo(int $id, int $mark): void {}
 
     public function abort(int $id, ?int $mark): void
     {

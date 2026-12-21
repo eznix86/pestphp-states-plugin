@@ -7,6 +7,7 @@ use Eznix86\PestStates\Tests\Fixtures\Invoice;
 use Eznix86\PestStates\Tests\Fixtures\NotAllowed;
 use Eznix86\PestStates\Tests\Fixtures\PaymentGateway;
 use Eznix86\PestStates\Tests\Fixtures\TimeoutException;
+use Eznix86\PestStates\Tests\Fixtures\Wallet;
 
 function checkout(bool $idempotent = false): Closure
 {
@@ -75,4 +76,13 @@ it('rejects a fake without outcomes', function () {
         ->fake(PaymentGateway::class, fn ($fake) => $fake->shouldReceive('charge'))
         ->canReceive('pay')->with([1])
         ->toNever(fn () => false))->toThrow(LogicException::class, 'has no outcomes');
+});
+
+it('refuses shouldReceive() on a subject given as an instance', function () {
+    $exploration = fn () => expect(new Wallet)
+        ->shouldReceive('balance')->mayReturn(1)
+        ->canReceive('deposit')->with([1])
+        ->toNever(fn (Wallet $wallet) => false);
+
+    expect($exploration)->toThrow(InvalidArgumentException::class, 'shouldReceive() on the subject needs a class, not an instance.');
 });

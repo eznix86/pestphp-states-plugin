@@ -3,19 +3,11 @@
 declare(strict_types=1);
 
 use Eznix86\PestStates\Settings;
-use Eznix86\PestStates\Stats;
 use Eznix86\PestStates\Tests\Fixtures\Counter;
 use Eznix86\PestStates\Tests\Fixtures\Gate;
 use Eznix86\PestStates\Tests\Fixtures\Ledger;
 use Eznix86\PestStates\Tests\Fixtures\NotAllowed;
 use Eznix86\PestStates\Tests\Fixtures\Vault;
-
-function lastStates(): int
-{
-    $entries = Stats::all();
-
-    return $entries[array_key_last($entries)]['states'];
-}
 
 it('tries every combination of the argument values', function () {
     $message = explorationFailure(fn () => expect(Ledger::class)
@@ -74,7 +66,7 @@ it('skips a state that was already seen', function () {
         ->maxSteps(4)
         ->toNever(fn () => false);
 
-    expect(lastStates())->toBe(7);
+    expect(lastExploration()->states)->toBe(7);
 });
 
 it('does not count a field in the state when it is ignored', function () {
@@ -85,7 +77,7 @@ it('does not count a field in the state when it is ignored', function () {
         ->maxSteps(4)
         ->toNever(fn () => false);
 
-    expect(lastStates())->toBe(1);
+    expect(lastExploration()->states)->toBe(1);
 });
 
 it('gives a rule with two parameters the state before and after the step', function () {

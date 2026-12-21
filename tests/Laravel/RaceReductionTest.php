@@ -2,39 +2,60 @@
 
 declare(strict_types=1);
 
+use Eznix86\PestStates\Explorer;
+use Eznix86\PestStates\Report\Hints;
+use Eznix86\PestStates\Report\Trace;
+use Eznix86\PestStates\Result\Failure;
 use Eznix86\PestStates\Settings;
-use Eznix86\PestStates\Stats;
+use Eznix86\PestStates\Spec\CallSpec;
+use Eznix86\PestStates\Spec\Rule;
+use Eznix86\PestStates\Spec\RuleKind;
+use Eznix86\PestStates\Spec\Spec;
+use Eznix86\PestStates\Stores;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\OutOfStock;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Product;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Purchase;
 use Illuminate\Support\Facades\DB;
 
 /**
+ * @param  (Closure(Product): string)|null  $end
  * @return array{failure: string, ends: list<string>, paths: int}
  */
-function raceRun(string $method, int $requests, bool $reduce): array
+function raceRun(string $method, int $requests, bool $reduce, ?Closure $end = null): array
 {
-    Settings::$reduceRaces = $reduce;
     Product::$turn = 0;
     $ends = [];
+    $end ??= fn (Product $product): string => $product->stock.'/'.$product->purchases()->count();
 
-    $failure = explorationFailure(function () use ($method, $requests, &$ends) {
-        return expect(Product::factory()->stocked(1))
-            ->canReceive($method)->concurrently($requests)->once()
-            ->mayThrow(OutOfStock::class)
-            ->watching(Purchase::class)
-            ->toEndUp(function (Product $product) use (&$ends): bool {
-                $ends[] = $product->stock.'/'.$product->purchases()->count();
+    $call = new CallSpec($method);
+    $call->concurrent = $requests;
+    $call->limit = 1;
+    $call->exact = true;
 
-                return true;
-            })
-            ->toNever(fn (Product $product) => false);
-    });
+    $spec = new Spec(Product::factory()->stocked(1));
+    $spec->testFile = __FILE__;
+    $spec->testName = 'race';
+    $spec->calls = [$call];
+    $spec->mayThrow = [OutOfStock::class];
+    $spec->watching = [Purchase::class];
+    $spec->rules = [
+        new Rule(RuleKind::EndUp, function (Product $product) use (&$ends, $end): bool {
+            $ends[] = $end($product);
 
+            return true;
+        }),
+        new Rule(RuleKind::Never, fn (Product $product): bool => false),
+    ];
+
+    $result = (new Explorer($spec, Stores::for($spec, reduceRaces: $reduce), Settings::DEFAULT_MAX_STEPS))->explore();
     $ends = array_values(array_unique($ends));
     sort($ends);
 
-    return ['failure' => $failure, 'ends' => $ends, 'paths' => Stats::all()[array_key_last(Stats::all())]['paths']];
+    return [
+        'failure' => $result->failure instanceof Failure ? Trace::render($spec, $result, Hints::for($result->failure), null) : '',
+        'ends' => $ends,
+        'paths' => $result->paths,
+    ];
 }
 
 it('reaches the same end states with fewer paths', function (string $method, int $requests) {
@@ -79,8 +100,6 @@ it('finds the same deadlock', function (int $requests) {
 
 it('finds the oversell with the reduction on, whatever the number of requests', function (int $requests) {
     $message = explorationFailure(function () use ($requests) {
-        Settings::$reduceRaces = true;
-
         return expect(Product::factory()->stocked(1))
             ->canReceive('purchase')->concurrently($requests)->once()
             ->mayThrow(OutOfStock::class)
@@ -93,30 +112,9 @@ it('finds the oversell with the reduction on, whatever the number of requests', 
 
 it('does not order requests that touch different rows of one table', function () {
     DB::table('products')->insert(['stock' => 1]);
-    $full = raceRunOnTwoRows(false);
-    $reduced = raceRunOnTwoRows(true);
+    $stocks = fn (): string => implode(',', DB::table('products')->orderBy('id')->pluck('stock')->all());
+    $full = raceRun('bump', 3, false, $stocks);
+    $reduced = raceRun('bump', 3, true, $stocks);
 
-    fwrite(STDERR, json_encode([$full, $reduced]))."\n";
     expect($reduced['ends'])->toBe($full['ends'])->not->toBe([])->and($reduced['paths'])->toBeLessThan($full['paths']);
 });
-
-function raceRunOnTwoRows(bool $reduce): array
-{
-    Settings::$reduceRaces = $reduce;
-    Product::$turn = 0;
-    $ends = [];
-
-    expect(Product::factory()->stocked(1))
-        ->canReceive('bump')->concurrently(3)->once()
-        ->toEndUp(function () use (&$ends): bool {
-            $ends[] = implode(',', DB::table('products')->orderBy('id')->pluck('stock')->all());
-
-            return true;
-        })
-        ->toNever(fn (Product $product) => false);
-
-    $ends = array_values(array_unique($ends));
-    sort($ends);
-
-    return ['ends' => $ends, 'paths' => Stats::all()[array_key_last(Stats::all())]['paths']];
-}

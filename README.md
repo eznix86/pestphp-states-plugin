@@ -341,6 +341,7 @@ Out of scope: several servers, external caches, and Redis locks that expire.
 
 ```bash
 composer test           # rector, pint, phpstan and the suite on SQLite
+composer test:mutate    # mutation testing on SQLite, minimum score 80
 composer test:mysql     # 127.0.0.1:3307, root
 composer test:mariadb   # 127.0.0.1:3306, root
 composer test:pgsql     # 127.0.0.1:5432, postgres

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Eznix86\PestStates;
 
+use Eznix86\PestStates\Support\Entry;
 use Eznix86\PestStates\Support\SharedStats;
 use NunoMaduro\Collision\Adapters\Phpunit\Printers\DefaultPrinter;
 use Pest\Contracts\Plugins\AddsOutput;
@@ -67,11 +68,11 @@ final readonly class Plugin implements AddsOutput, HandlesArguments
             $this->output->writeln('  <fg=gray>States explored:</>');
 
             foreach ($entries as $entry) {
-                $this->output->writeln(sprintf('  <fg=gray>%s  %s</>', OutputFormatter::escape($entry['name']), Stats::line($entry['states'], $entry['steps'], $entry['seconds'], $entry['complete'], $entry['seed'])));
+                $this->output->writeln(sprintf('  <fg=gray>%s  %s</>', OutputFormatter::escape($entry->name), Stats::line($entry->states, $entry->steps, $entry->seconds, $entry->complete, $entry->seed)));
             }
         }
 
-        $noted = array_filter($entries, fn (array $entry): bool => $entry['notes'] !== []);
+        $noted = array_filter($entries, fn (Entry $entry): bool => $entry->notes !== []);
 
         if ($noted === []) {
             return $exitCode;
@@ -81,9 +82,9 @@ final readonly class Plugin implements AddsOutput, HandlesArguments
         $this->output->writeln('  <fg=yellow>Coverage notes:</>');
 
         foreach ($noted as $entry) {
-            $this->output->writeln('  <fg=gray>'.OutputFormatter::escape($entry['name']).'</>');
+            $this->output->writeln('  <fg=gray>'.OutputFormatter::escape($entry->name).'</>');
 
-            foreach ($entry['notes'] as $note) {
+            foreach ($entry->notes as $note) {
                 $this->output->writeln('    <fg=yellow>⚠</> '.OutputFormatter::escape($note));
             }
         }

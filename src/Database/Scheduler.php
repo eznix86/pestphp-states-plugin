@@ -70,6 +70,8 @@ final class Scheduler
 
     private readonly Locks $locks;
 
+    private readonly ?Simulation $simulation;
+
     /**
      * @var array{fiber: int, footprints: array<int, Footprint>}|null
      */
@@ -84,6 +86,7 @@ final class Scheduler
         private readonly bool $reduce = false,
     ) {
         $this->locks = new Locks;
+        $this->simulation = $backend instanceof Simulation ? $backend : null;
     }
 
     /**
@@ -110,11 +113,11 @@ final class Scheduler
         return $this->failures;
     }
 
-    public static function attach(Connection $connection, bool $queries): void
+    public static function attach(Connection $connection): void
     {
         self::$attached ??= new WeakMap;
 
-        if (! $queries || isset(self::$attached[$connection])) {
+        if (isset(self::$attached[$connection])) {
             return;
         }
 
@@ -143,7 +146,7 @@ final class Scheduler
     public function executedOn(Connection $connection): void
     {
         if ($this->backend->owns($connection)) {
-            $this->backend->executed();
+            $this->simulation?->executed();
         }
     }
 
@@ -258,7 +261,7 @@ final class Scheduler
         $footprints = [];
 
         foreach ($runnable as $id) {
-            $footprints[$id] = $this->backend->footprint($id, $this->pending[$id]);
+            $footprints[$id] = $this->simulation?->footprint($id, $this->pending[$id]) ?? Footprint::unknown();
         }
 
         return $footprints;
@@ -306,7 +309,13 @@ final class Scheduler
         $logged = count($this->step->queries);
         $this->step->queries[] = new Query($id, $statement->type, $this->display($statement), $statement->table, $statement->locking());
         $this->backend->enter($id);
-        $this->backend->execute($id, $statement, ($this->marks[$id] ?? []) !== [], fn () => $this->fibers[$id]->resume());
+        $resume = fn () => $this->fibers[$id]->resume();
+
+        if ($this->simulation instanceof Simulation) {
+            $this->simulation->execute($id, $statement, ($this->marks[$id] ?? []) !== [], $resume);
+        } else {
+            $resume();
+        }
 
         if (isset($this->stalled[$id])) {
             $this->pending[$id] = $statement;
@@ -384,7 +393,7 @@ final class Scheduler
         $outermost = ($this->marks[$id] ?? []) === [];
 
         if ($kind === 'begin') {
-            $this->marks[$id][] = $this->backend->mark();
+            $this->marks[$id][] = $this->simulation?->mark() ?? 0;
             if ($outermost) {
                 $this->step->queries[] = new Query($id, QueryType::Begin);
             }
@@ -395,12 +404,12 @@ final class Scheduler
         $mark = array_pop($this->marks[$id]);
 
         if ($kind === 'rollback' && $mark !== null) {
-            $this->backend->undo($id, $mark);
+            $this->simulation?->undo($id, $mark);
         }
 
         if ($this->marks[$id] === []) {
             if ($kind === 'commit') {
-                $this->backend->commit($id);
+                $this->simulation?->commit($id);
             }
 
             $this->release($id);

@@ -9,7 +9,24 @@ use Eznix86\PestStates\Settings;
 
 final class Support
 {
-    public static function freshReplayFolder(): string
+    public const string BROKEN_RULE = 'tests/Fixtures/Suites/BrokenRule.php';
+
+    public const string PASSING_RULES = 'tests/Fixtures/Suites/PassingRules.php';
+
+    public const string NO_RULES = 'tests/Fixtures/Suites/NoRules.php';
+
+    public const string DEAD_VALUE = 'tests/Fixtures/Suites/DeadValue.php';
+
+    private const array WORKER_VARIABLES = ['PARATEST', 'TEST_TOKEN', 'UNIQUE_TEST_TOKEN'];
+
+    public static function isolate(): void
+    {
+        Settings::reset();
+        Settings::$writeReplays = false;
+        Settings::folders()->replay = self::freshReplayFolder();
+    }
+
+    private static function freshReplayFolder(): string
     {
         self::removeReplayFolder();
 
@@ -18,14 +35,14 @@ final class Support
 
     public static function removeReplayFolder(): void
     {
-        $folder = Settings::$replayFolder;
+        $folder = Settings::folders()->replay;
 
         if ($folder === null || ! str_starts_with($folder, self::replayBase().DIRECTORY_SEPARATOR)) {
             return;
         }
 
         is_dir($folder) && self::delete($folder);
-        Settings::$replayFolder = null;
+        Settings::folders()->replay = null;
     }
 
     private static function delete(string $path): void
@@ -44,7 +61,7 @@ final class Support
 
     public static function replayFolder(): string
     {
-        $folder = Settings::replayFolder() ?? '';
+        $folder = Settings::folders()->replayFolder() ?? '';
 
         if ($folder === '') {
             return '';
@@ -66,7 +83,7 @@ final class Support
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
             $root,
-            [...getenv(), 'PEST_STATES_NESTED' => '1', 'PEST_STATES_LARAVEL_REPLAYS' => Laravel::active() ? '1' : '0', ...($temp === null ? [] : ['TMPDIR' => $temp]), ...($replayFolder === '' ? [] : ['PEST_STATES_REPLAYS' => $replayFolder])],
+            [...array_diff_key(getenv(), array_flip(self::WORKER_VARIABLES)), 'PEST_STATES_NESTED' => '1', 'PEST_STATES_LARAVEL_REPLAYS' => Laravel::active() ? '1' : '0', ...($temp === null ? [] : ['TMPDIR' => $temp]), ...($replayFolder === '' ? [] : ['PEST_STATES_REPLAYS' => $replayFolder])],
         );
 
         $output = (string) stream_get_contents($pipes[1]).(string) stream_get_contents($pipes[2]);

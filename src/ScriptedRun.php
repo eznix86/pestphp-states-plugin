@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Eznix86\PestStates;
 
+use Eznix86\PestStates\Report\Export;
 use LogicException;
 
 final class ScriptedRun extends Run
@@ -57,20 +58,10 @@ final class ScriptedRun extends Run
     public function chooseCall(array $available): int
     {
         $entry = $this->script[$this->position++];
+        $index = is_int($entry) ? $this->within('call', $entry, count($available)) : $this->jobIndex($entry, $available);
+        $this->record($index, count($available));
 
-        if (is_int($entry)) {
-            return $entry;
-        }
-
-        foreach ($available as $index => $option) {
-            $job = $option['job'] ?? null;
-
-            if (is_array($job) && $job['class'] === $entry['class'] && $job['position'] === $entry['position']) {
-                return $index;
-            }
-        }
-
-        throw new LogicException(sprintf('No pending job [%s] to run at this step.', $entry['class']));
+        return $index;
     }
 
     /**
@@ -78,20 +69,63 @@ final class ScriptedRun extends Run
      */
     public function choose(string $label, array $options): mixed
     {
-        if ($label === 'time') {
-            return in_array($this->time, $options, true) ? $this->time : $options[0];
+        $index = match ($label) {
+            'time' => $this->time === null ? 0 : $this->indexOf($label, $this->time, $options),
+            'schedule' => $this->scheduled($options),
+            default => $this->indexOf($label, $this->nextOutcome($label, $options), $options),
+        };
+
+        $this->record($index, count($options));
+
+        return $options[$index];
+    }
+
+    /**
+     * @param  array{class: string, position: int}  $job
+     * @param  list<Option>  $available
+     */
+    private function jobIndex(array $job, array $available): int
+    {
+        foreach ($available as $index => $option) {
+            $pending = $option->job;
+
+            if ($pending !== null && $pending['class'] === $job['class'] && $pending['position'] === $job['position']) {
+                return $index;
+            }
         }
 
-        if ($label === 'schedule') {
-            $event = $this->events[$this->eventCursor++] ?? null;
+        throw new LogicException(sprintf('No pending job [%s] to run at this step.', $job['class']));
+    }
 
-            return in_array($event, $options, true) ? $event : $options[0];
-        }
+    /**
+     * @param  list<mixed>  $options
+     */
+    private function scheduled(array $options): int
+    {
+        $index = array_search($this->events[$this->eventCursor++] ?? null, $options, true);
 
+        return is_int($index) ? $index : 0;
+    }
+
+    /**
+     * @param  list<mixed>  $options
+     */
+    private function nextOutcome(string $label, array $options): mixed
+    {
         $queue = $this->outcomes[$label] ?? $options;
         $outcome = count($queue) > 1 ? array_shift($queue) : $queue[0];
         $this->outcomes[$label] = $queue;
 
         return $outcome;
+    }
+
+    /**
+     * @param  list<mixed>  $options
+     */
+    private function indexOf(string $label, mixed $wanted, array $options): int
+    {
+        $index = array_search($wanted, $options, true);
+
+        return is_int($index) ? $index : throw new LogicException(sprintf('Choice [%s] changed between replays: %s is no longer an option. The subject is not deterministic.', $label, Export::value($wanted)));
     }
 }

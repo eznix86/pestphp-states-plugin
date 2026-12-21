@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use Eznix86\PestStates\Settings;
-use Eznix86\PestStates\Stats;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Account;
 use Eznix86\PestStates\Tests\Support;
 use Illuminate\Support\Facades\DB;
@@ -46,7 +45,7 @@ it('explores the half-done state a crash leaves behind, and none when the work w
         ->maxSteps(2)
         ->toNever(fn (Account $account) => $account->balance < 0);
 
-    expect(Stats::all()[array_key_last(Stats::all())]['states'])->toBe($states);
+    expect(lastExploration()->states)->toBe($states);
 })->with([
     'no transaction' => ['sendTo', 4],
     'in a transaction' => ['safeSendTo', 3],

@@ -5,13 +5,10 @@ declare(strict_types=1);
 use Eznix86\PestStates\Plugin;
 use Eznix86\PestStates\Settings;
 use Eznix86\PestStates\StateSpaceTooLarge;
-use Eznix86\PestStates\Stats;
 use Eznix86\PestStates\Tests\Fixtures\Counter;
 use Eznix86\PestStates\Tests\Fixtures\Wallet;
 use Eznix86\PestStates\Tests\Support;
 use Symfony\Component\Console\Output\BufferedOutput;
-
-const BROKEN_SUITE = 'tests/Fixtures/Suites/BrokenRule.php';
 
 function randomWalletBug(int $seed, int $walks = 200): string
 {
@@ -73,9 +70,7 @@ it('counts the walks it made and shows the seed on the line of a passing test', 
 
     expect(Wallet::class)->canReceive('deposit')->with([1])->toNever(fn (Wallet $w) => $w->balance() < 0);
 
-    $entry = Stats::all()[array_key_last(Stats::all())];
-
-    expect($entry['states'])->toBe(40)->and($entry['seed'])->toBe(5)->and($entry['complete'])->toBeFalse();
+    expect(lastExploration())->states->toBe(40)->seed->toBe(5)->complete->toBeFalse();
 });
 
 it('walks a model the full search refuses', function () {
@@ -92,7 +87,7 @@ it('walks a model the full search refuses', function () {
     Settings::$walks = 100;
     $wide();
 
-    expect(Stats::all()[array_key_last(Stats::all())]['states'])->toBe(100);
+    expect(lastExploration()->states)->toBe(100);
 });
 
 it('reads --random, --seed and --walks before PHPUnit sees them', function () {
@@ -105,8 +100,8 @@ it('reads --random, --seed and --walks before PHPUnit sees them', function () {
 });
 
 it('repeats a failing run from the command line with the seed it printed', function () {
-    [$first, $output] = Support::pest([BROKEN_SUITE, '--random', '--seed=9', '--walks=30']);
-    [$second, $again] = Support::pest([BROKEN_SUITE, '--random', '--seed=9', '--walks=30']);
+    [$first, $output] = Support::pest([Support::BROKEN_RULE, '--random', '--seed=9', '--walks=30']);
+    [$second, $again] = Support::pest([Support::BROKEN_RULE, '--random', '--seed=9', '--walks=30']);
 
     expect($first)->toBeGreaterThan(0)
         ->and($second)->toBe($first)

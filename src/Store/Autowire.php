@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Eznix86\PestStates\Store;
 
+use Closure;
 use InvalidArgumentException;
 use ReflectionClass;
 use ReflectionNamedType;
@@ -12,9 +13,9 @@ use ReflectionParameter;
 final readonly class Autowire
 {
     /**
-     * @param  array<class-string, object>  $fakes
+     * @param  Closure(string): ?object  $resolve
      */
-    public function __construct(private array $fakes) {}
+    public function __construct(private Closure $resolve) {}
 
     /**
      * @param  class-string  $class
@@ -23,17 +24,14 @@ final readonly class Autowire
      */
     public function arguments(string $class, array $given): array
     {
-        $constructor = (new ReflectionClass($class))->getConstructor();
         $arguments = [];
 
-        foreach ($constructor?->getParameters() ?? [] as $position => $parameter) {
-            if (array_key_exists($position, $given)) {
-                $arguments[] = $given[$position];
-            } elseif (array_key_exists($parameter->getName(), $given)) {
-                $arguments[] = $given[$parameter->getName()];
-            } else {
-                $arguments[] = $this->resolve($class, $parameter);
-            }
+        foreach ((new ReflectionClass($class))->getConstructor()?->getParameters() ?? [] as $position => $parameter) {
+            $arguments[] = match (true) {
+                array_key_exists($position, $given) => $given[$position],
+                array_key_exists($parameter->getName(), $given) => $given[$parameter->getName()],
+                default => $this->resolve($class, $parameter),
+            };
         }
 
         return $arguments;
@@ -56,13 +54,12 @@ final readonly class Autowire
         $type = $parameter->getType();
 
         if ($type instanceof ReflectionNamedType && ! $type->isBuiltin()) {
-            foreach ($this->fakes as $class => $fake) {
-                if (is_a($class, $type->getName(), true)) {
-                    return $fake;
-                }
-            }
-
             $name = $type->getName();
+            $service = ($this->resolve)($name);
+
+            if ($service !== null) {
+                return $service;
+            }
 
             if (class_exists($name) && (new ReflectionClass($name))->isInstantiable()) {
                 return $this->make($name);

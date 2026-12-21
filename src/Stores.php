@@ -9,18 +9,23 @@ use Eznix86\PestStates\Store\DatabaseStore;
 use Eznix86\PestStates\Store\ObjectStore;
 use Eznix86\PestStates\Store\Store;
 use Illuminate\Database\Eloquent\Factories\Factory;
+use InvalidArgumentException;
 use LogicException;
 
 final class Stores
 {
-    public static function for(Spec $spec): Store
+    public static function for(Spec $spec, bool $reduceRaces = true): Store
     {
+        if (is_object($spec->subject) && $spec->helpers !== []) {
+            throw new InvalidArgumentException('shouldReceive() on the subject needs a class, not an instance.');
+        }
+
         if ($spec->queue && ! Laravel::active()) {
             throw new LogicException('withQueue() needs a booted Laravel app. Run the test with the Testbench or Laravel TestCase.');
         }
 
         if (Laravel::active()) {
-            return new DatabaseStore;
+            return new DatabaseStore($reduceRaces);
         }
 
         $needsLaravel = $spec->watching !== [] || $spec->mayCrash || $spec->connection !== null || $spec->subject instanceof Factory;

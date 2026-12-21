@@ -98,8 +98,9 @@ final class Expectations
             }
 
             $spec = new Spec($subject);
-            $spec->testFile = Location::testFile();
-            $spec->testLine = Location::testLine();
+            $caller = Location::callerFrame();
+            $spec->testFile = $caller['file'];
+            $spec->testLine = $caller['line'];
             $spec->testName = self::testName();
 
             self::$builders[$expectation] = new Builder($spec);

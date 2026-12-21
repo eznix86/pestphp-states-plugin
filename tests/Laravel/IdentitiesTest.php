@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use Eznix86\PestStates\Database\Identities;
-use Eznix86\PestStates\Stats;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Order;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Payment;
 use Eznix86\PestStates\Tests\Fixtures\NotAllowed;
@@ -16,18 +15,13 @@ beforeEach(fn () => DB::beginTransaction());
 
 afterEach(fn () => DB::rollBack());
 
-function lastStateCount(): int
-{
-    return Stats::all()[array_key_last(Stats::all())]['states'];
-}
-
 it('counts the same states inside a transaction as outside, whatever the driver does with ids', function () {
     expect(Order::factory()->pending())
         ->canReceive('note')->with(['a', 'b', 'c'])
         ->maxSteps(3)
         ->toNever(fn (Order $order) => $order->status === 'tampered');
 
-    expect(lastStateCount())->toBe(4);
+    expect(lastExploration()->states)->toBe(4);
 
     expect(Order::factory()->pending())
         ->canReceive('cancel')
@@ -36,7 +30,7 @@ it('counts the same states inside a transaction as outside, whatever the driver 
         ->maxSteps(3)
         ->toNever(fn (Order $order) => $order->status === 'tampered');
 
-    expect(lastStateCount())->toBe(6);
+    expect(lastExploration()->states)->toBe(6);
 });
 
 it('shows the same row numbers in every exploration inside a transaction', function () {
@@ -72,7 +66,7 @@ it('counts the same states for pending jobs that hold ids and models, inside a t
         ->maxSteps(4)
         ->toNever(fn (Order $order) => $order->payments()->count() > 1);
 
-    $first = lastStateCount();
+    $first = lastExploration()->states;
 
     DB::rollBack();
     DB::beginTransaction();
@@ -87,5 +81,5 @@ it('counts the same states for pending jobs that hold ids and models, inside a t
         ->maxSteps(4)
         ->toNever(fn (Order $order) => $order->payments()->count() > 1);
 
-    expect($first)->toBe(EXPECTED_QUEUE_STATES)->and(lastStateCount())->toBe(EXPECTED_QUEUE_STATES);
+    expect($first)->toBe(EXPECTED_QUEUE_STATES)->and(lastExploration()->states)->toBe(EXPECTED_QUEUE_STATES);
 });

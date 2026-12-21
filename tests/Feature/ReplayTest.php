@@ -51,7 +51,7 @@ it('writes nothing when replays are off', function () {
     $message = explorationFailure(doubleCharge());
 
     expect($message)->not->toContain('Saved replay')
-        ->and(is_dir((string) Settings::replayFolder()))->toBeFalse();
+        ->and(is_dir((string) Settings::folders()->replayFolder()))->toBeFalse();
 });
 
 it('writes a replay that fails on the buggy code and passes on the fixed code', function () {
@@ -100,7 +100,7 @@ it('names the replay after the test file and the test', function () {
     $spec = new Spec(Wallet::class);
     $spec->testFile = '/app/tests/States/CheckoutTest.php';
     $spec->testName = 'it never charges twice';
-    Settings::$replayFolder = null;
+    Settings::folders()->replay = null;
 
     expect((new ReplayWriter)->path($spec))->toBe('/app/tests/States/Replays/CheckoutNeverChargesTwiceTest.php');
 });
@@ -109,7 +109,7 @@ it('writes the replay in the replay folder when one is set', function () {
     $spec = new Spec(Wallet::class);
     $spec->testFile = '/app/tests/States/CheckoutTest.php';
     $spec->testName = 'it never charges twice';
-    Settings::$replayFolder = '/elsewhere/replays';
+    Settings::folders()->replay = '/elsewhere/replays';
 
     expect((new ReplayWriter)->path($spec))->toBe('/elsewhere/replays/CheckoutNeverChargesTwiceTest.php');
 });
@@ -162,4 +162,14 @@ it('writes unless into the replay of a stuck state', function () {
         ->toNeverStall(unless: fn (Gate $gate) => ! $gate->isJammed()));
 
     expect(file_get_contents(glob(Support::replayFolder().'/*.php')[0]))->toContain('unless: fn (Gate $gate) => ! $gate->isJammed())');
+});
+
+it('refuses a replay that ends with a whenever() and no toEndUp()', function () {
+    expect(fn () => replay(Wallet::class)->call('deposit', 1)->whenever(fn (Wallet $w) => true)->toNever(fn (Wallet $w) => false))
+        ->toThrow(LogicException::class, 'whenever() must be followed by toEndUp().');
+});
+
+it('refuses a replay mayThrow() that is not an exception class', function () {
+    expect(fn () => replay(Wallet::class)->call('deposit', 1)->mayThrow(Wallet::class))
+        ->toThrow(LogicException::class, 'mayThrow() takes exception classes, ['.Wallet::class.'] is not one.');
 });

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Eznix86\PestStates;
 
+use LogicException;
+
 final class Configuration
 {
     private int $maxSteps = Settings::DEFAULT_MAX_STEPS;
@@ -35,44 +37,43 @@ final class Configuration
 
     public function replaysIn(string $folder): self
     {
-        Settings::$replayFolder = rtrim(str_starts_with($folder, DIRECTORY_SEPARATOR) ? $folder : dirname(self::caller()).DIRECTORY_SEPARATOR.$folder, DIRECTORY_SEPARATOR);
+        Settings::folders()->replay = rtrim($this->absolute($folder), DIRECTORY_SEPARATOR);
 
         return $this;
     }
 
     public function in(string ...$folders): self
     {
-        $base = dirname(self::caller());
-        $targets = [];
+        $real = array_map($this->existing(...), $folders);
 
-        foreach ($folders as $folder) {
-            $path = str_starts_with($folder, DIRECTORY_SEPARATOR) ? $folder : $base.DIRECTORY_SEPARATOR.$folder;
-            $real = realpath($path);
+        foreach ($real as $path) {
+            Settings::folders()->add($path, $this->maxSteps, $this->maxStates);
 
-            if ($real !== false) {
-                Settings::folder($real, $this->maxSteps, $this->maxStates);
-
-                if ($this->strict) {
-                    Settings::strictFolder($real);
-                }
-
-                $targets[] = $folder;
+            if ($this->strict) {
+                Settings::folders()->markStrict($path);
             }
         }
 
-        pest()->group('states')->in(...$targets);
+        pest()->group('states')->in(...$folders);
 
         return $this;
     }
 
-    private static function caller(): string
+    private function existing(string $folder): string
     {
-        foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS) as $frame) {
-            if (isset($frame['file']) && ! Location::isInternal($frame['file'])) {
-                return $frame['file'];
-            }
+        $real = realpath($this->absolute($folder));
+
+        return $real === false ? throw new LogicException(sprintf('The folder [%s] does not exist. states()->in() takes folders relative to the file that calls it.', $folder)) : $real;
+    }
+
+    private function absolute(string $folder): string
+    {
+        if (str_starts_with($folder, DIRECTORY_SEPARATOR)) {
+            return $folder;
         }
 
-        return getcwd().DIRECTORY_SEPARATOR.'Pest.php';
+        $file = Location::callerFrame()['file'];
+
+        return ($file === '' ? (string) getcwd() : dirname($file)).DIRECTORY_SEPARATOR.$folder;
     }
 }

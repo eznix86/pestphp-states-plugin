@@ -7,7 +7,6 @@ namespace Eznix86\PestStates;
 use Closure;
 use Eznix86\PestStates\Database\Deadlock;
 use Eznix86\PestStates\Database\Pruned;
-use Eznix86\PestStates\Report\Trace;
 use Eznix86\PestStates\Result\Failure;
 use Eznix86\PestStates\Result\FailureKind;
 use Eznix86\PestStates\Result\Outcome;
@@ -15,50 +14,25 @@ use Eznix86\PestStates\Result\Result;
 use Eznix86\PestStates\Result\Status;
 use Eznix86\PestStates\Result\Step;
 use Eznix86\PestStates\Spec\CallSpec;
-use Eznix86\PestStates\Spec\FakeMethod;
-use Eznix86\PestStates\Spec\FakeSpec;
 use Eznix86\PestStates\Spec\Rule;
 use Eznix86\PestStates\Spec\RuleKind;
 use Eznix86\PestStates\Spec\Spec;
-use Eznix86\PestStates\Store\Snapshot;
 use Eznix86\PestStates\Store\Store;
-use Eznix86\PestStates\Support\Name;
-use ReflectionClass;
 use SplPriorityQueue;
 use Throwable;
 
 final class Explorer
 {
     /**
-     * @var list<array{id: int, call: int, arguments: list<mixed>, job: array{class: string, position: int, label: string}|null}>
+     * @var list<Option>
      */
-    private array $options = [];
+    private readonly array $options;
 
-    /**
-     * @var array<int, Failure>
-     */
-    private array $bugs = [];
+    private readonly RuleChecker $rules;
 
-    private readonly bool $needsBefore;
+    private readonly CoverageNotes $coverage;
 
     private bool $reached = false;
-
-    private bool $trimmed = false;
-
-    /**
-     * @var array<int, true>
-     */
-    private array $offered = [];
-
-    /**
-     * @var array<int, true>
-     */
-    private array $allowed = [];
-
-    /**
-     * @var array<string, array<int, true>>
-     */
-    private array $reachedOutcomes = [];
 
     /**
      * @var array<string, true>
@@ -69,16 +43,12 @@ final class Explorer
         private readonly Spec $spec,
         private readonly Store $store,
         private readonly int $maxSteps,
-        private readonly int $maxStates = Settings::DEFAULT_MAX_STATES,
+        private readonly SizeGuard $guard = new SizeGuard,
         private readonly ?Walks $walks = null,
     ) {
-        foreach ($spec->calls as $call => $callSpec) {
-            foreach ($callSpec->combinations() as $arguments) {
-                $this->options[] = ['id' => count($this->options), 'call' => $call, 'arguments' => $arguments, 'job' => null];
-            }
-        }
-
-        $this->needsBefore = array_filter($spec->rules, fn (Rule $rule): bool => $rule->isBeforeAfter()) !== [];
+        $this->options = Option::allOf($spec);
+        $this->rules = new RuleChecker($spec, $store);
+        $this->coverage = new CoverageNotes($spec, $this->options);
     }
 
     public function explore(): Result
@@ -101,18 +71,12 @@ final class Explorer
 
         $steps = [];
         $counts = array_fill(0, count($this->spec->calls), 0);
-        $triggered = [];
         $previous = $this->store->snapshot();
-
-        $this->trigger($triggered);
+        $triggered = $this->rules->trigger([]);
 
         while (true) {
             $available = $this->available($counts, count($steps));
-
-            foreach ($available as $candidate) {
-                $this->offered[$candidate['id']] = true;
-            }
-
+            $this->coverage->offer($available);
             $this->reached = $this->reached || $this->need($counts) === 0;
 
             $capped = count($steps) >= $this->maxSteps;
@@ -125,7 +89,7 @@ final class Explorer
                     return $this->outcome(Status::Unmet, $run, $steps, fingerprint: $fingerprint, cut: $cut);
                 }
 
-                $failure = $capped && ($this->walks instanceof Walks ? $cut : isset($this->seen[$fingerprint])) ? null : $this->checkEnd($steps, $triggered);
+                $failure = $capped && ($this->walks instanceof Walks ? $cut : isset($this->seen[$fingerprint])) ? null : $this->rules->end($steps, $triggered);
 
                 return $this->outcome($failure instanceof Failure ? Status::Failed : Status::PathEnd, $run, $steps, fingerprint: $fingerprint, failure: $failure, cut: $cut);
             }
@@ -137,23 +101,28 @@ final class Explorer
                     $failure instanceof Failure ? Status::Failed : Status::Boundary,
                     $run,
                     $steps,
-                    options: array_map($this->described(...), $available),
+                    options: array_map(fn (Option $option): array => $option->described(), $available),
                     fingerprint: $this->fingerprintOf($counts, $triggered),
                     failure: $failure,
-                    cut: $this->trimmed,
+                    cut: $this->trimmed($counts, count($steps)),
                 );
             }
 
             $option = $available[$run->chooseCall($available)];
-            $step = $this->step($option, $counts);
+            $step = $option->step();
             $steps[] = $step;
+
+            if ($option->job === null) {
+                $counts[$option->call]++;
+            }
+
             $run->beginStep();
 
             if ($this->spec->times !== []) {
                 $step->time = $run->chooseText('time', $this->spec->times);
             }
 
-            $before = $this->needsBefore ? $this->store->copy() : null;
+            $before = $this->rules->needsBefore() ? $this->store->copy() : null;
 
             try {
                 $this->store->call($step);
@@ -163,19 +132,19 @@ final class Explorer
                 return $this->thrown($e, $run, $steps);
             }
 
-            $this->allowed[$option['id']] = true;
+            $this->coverage->allow($option);
             $step->fakeCalls = $run->fakeCalls();
             $current = $this->store->snapshot();
             $step->changes = array_diff_assoc($current, $previous) + array_fill_keys(array_diff(array_keys($previous), array_keys($current)), 'unset');
             $previous = $current;
 
-            $failure = $this->checkNever($steps, $before);
+            $failure = $this->rules->never($steps, $before);
 
             if ($failure instanceof Failure) {
                 return $this->outcome(Status::Failed, $run, $steps, failure: $failure);
             }
 
-            $this->trigger($triggered);
+            $triggered = $this->rules->trigger($triggered);
         }
     }
 
@@ -188,7 +157,7 @@ final class Explorer
         while ($done < $walks->count) {
             $run = new RandomRun($random);
             $outcome = $this->replay($run);
-            $this->absorb($run);
+            $this->coverage->absorb($run);
             $done++;
             $depth = max($depth, count($outcome->steps));
 
@@ -196,14 +165,14 @@ final class Explorer
                 return new Result($outcome->failure, $done, $depth, microtime(true) - $started, paths: $done, seed: $walks->seed);
             }
 
-            if ($this->satisfied()) {
+            if ($this->rules->satisfied()) {
                 break;
             }
         }
 
-        $failure = $this->unreachable() ?? $this->missingBug();
+        $failure = $this->unreachable() ?? $this->rules->missingBug();
 
-        return new Result($failure, $done, $depth, microtime(true) - $started, paths: $done, seed: $walks->seed, notes: $failure instanceof Failure ? [] : $this->notes());
+        return new Result($failure, $done, $depth, microtime(true) - $started, paths: $done, seed: $walks->seed, notes: $failure instanceof Failure ? [] : $this->coverage->notes($this->walks instanceof Walks));
     }
 
     private function search(float $started): Result
@@ -223,7 +192,7 @@ final class Explorer
             $item = $queue->extract();
             $run = new Run($item->prefix);
             $outcome = $this->replay($run);
-            $this->absorb($run);
+            $this->coverage->absorb($run);
             $paths++;
             $node = $item->node === null ? null : $nodes[$item->node];
 
@@ -244,7 +213,7 @@ final class Explorer
             if ($outcome->status === Status::Boundary && ! isset($this->seen[$outcome->fingerprint])) {
                 $this->seen[$outcome->fingerprint] = true;
                 $bounded = $bounded || $outcome->cut;
-                $this->guardSize(count($this->seen), $depth);
+                $this->guard->check(count($this->seen), $depth);
                 $key = implode(',', $outcome->taken);
                 $nodes[$key] = new Node($outcome->taken, $outcome->options);
 
@@ -275,105 +244,15 @@ final class Explorer
                 }
             }
 
-            if ($this->satisfied()) {
-                return new Result($this->unreachable() ?? $this->missingBug(), count($this->seen), $depth, microtime(true) - $started, paths: $paths);
+            if ($this->rules->satisfied()) {
+                return new Result($this->unreachable() ?? $this->rules->missingBug(), count($this->seen), $depth, microtime(true) - $started, paths: $paths);
             }
         }
 
         $complete = ! $bounded && array_diff_key($frontier, $this->seen) === [];
-        $failure = $this->unreachable() ?? $this->missingBug();
+        $failure = $this->unreachable() ?? $this->rules->missingBug();
 
-        return new Result($failure, count($this->seen), $depth, microtime(true) - $started, $complete, $paths, notes: $failure instanceof Failure ? [] : $this->notes());
-    }
-
-    private function absorb(Run $run): void
-    {
-        foreach ($run->reachedOutcomes() as $label => $indexes) {
-            foreach (array_keys($indexes) as $index) {
-                $this->reachedOutcomes[$label][$index] = true;
-            }
-        }
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function notes(): array
-    {
-        $refused = [];
-        $unoffered = [];
-
-        foreach ($this->options as $option) {
-            if (isset($this->allowed[$option['id']])) {
-                continue;
-            }
-
-            $label = Trace::call($this->spec->calls[$option['call']]->method, $option['arguments']);
-
-            if (isset($this->offered[$option['id']])) {
-                $refused[] = $label;
-            } else {
-                $unoffered[] = $label;
-            }
-        }
-
-        return array_values(array_filter([
-            $refused === [] ? null : 'Calls never allowed, always refused: '.self::listed($refused),
-            $unoffered === [] ? null : 'Calls never offered: '.self::listed($unoffered),
-            ($unreached = $this->unreachedOutcomes()) === [] ? null : 'Fake outcomes never reached: '.self::listed($unreached),
-            $this->walks instanceof Walks && $this->firstRule(RuleKind::Stall) instanceof Rule ? 'toNeverStall() is not checked with --random.' : null,
-        ]));
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function unreachedOutcomes(): array
-    {
-        $snapshot = new Snapshot;
-        $subject = is_string($this->spec->subject) ? $this->spec->subject : null;
-        $unreached = [];
-
-        $methods = [
-            ...array_merge(...array_map(fn (FakeSpec $fake): array => array_map(fn (FakeMethod $method): array => [$fake->class, $method], $fake->methods), $this->spec->fakes)),
-            ...array_map(fn (FakeMethod $method): array => [$subject ?? '', $method], $subject === null ? [] : $this->spec->helpers),
-        ];
-
-        foreach ($methods as [$class, $method]) {
-            $label = Run::label($class, $method->name);
-
-            foreach ($method->outcomes as $index => $outcome) {
-                if (! isset($this->reachedOutcomes[$label][$index])) {
-                    $unreached[] = sprintf('%s::%s → %s', Name::short($class), $method->name, $outcome instanceof Throwable ? (new ReflectionClass($outcome))->getShortName() : $snapshot->short($outcome));
-                }
-            }
-        }
-
-        return $unreached;
-    }
-
-    /**
-     * @param  list<string>  $items
-     */
-    private static function listed(array $items): string
-    {
-        $items = array_values(array_unique($items));
-
-        return count($items) > 8 ? implode(', ', array_slice($items, 0, 8)).sprintf(' and %d more', count($items) - 8) : implode(', ', $items);
-    }
-
-    private function guardSize(int $states, int $depth): void
-    {
-        if ($states > $this->maxStates) {
-            throw StateSpaceTooLarge::byStates($states, $depth, $this->maxStates);
-        }
-
-        $ceiling = Settings::memoryCeiling();
-        $used = memory_get_usage();
-
-        if ($ceiling !== null && $used > $ceiling) {
-            throw StateSpaceTooLarge::byMemory($states, $depth, $used, (int) ($ceiling / Settings::MEMORY_SHARE));
-        }
+        return new Result($failure, count($this->seen), $depth, microtime(true) - $started, $complete, $paths, notes: $failure instanceof Failure ? [] : $this->coverage->notes($this->walks instanceof Walks));
     }
 
     private function unreachable(): ?Failure
@@ -408,17 +287,17 @@ final class Explorer
                 return null;
             }
 
-            $stall = $this->firstRule(RuleKind::Stall);
+            $stall = $this->spec->firstRule(RuleKind::Stall);
 
             if ($stall instanceof Rule && $stall->check instanceof Closure && (bool) ($stall->check)($store->subject())) {
-                return $this->checkEnd($steps, $triggered);
+                return $this->rules->end($steps, $triggered);
             }
 
             if ($stall instanceof Rule) {
                 return new Failure(FailureKind::Stalled, $steps, $stall, stalledCalls: $node->options);
             }
 
-            return $this->checkEnd($steps, $triggered);
+            return $this->rules->end($steps, $triggered);
         });
 
         return $outcome->failure;
@@ -433,108 +312,42 @@ final class Explorer
         return array_filter($counts, fn (int $call): bool => $this->spec->calls[$call]->limit !== null, ARRAY_FILTER_USE_KEY);
     }
 
-    private function satisfied(): bool
-    {
-        $negated = array_filter($this->spec->rules, fn (Rule $rule): bool => $rule->negated);
-
-        return $negated !== []
-            && count($negated) === count($this->bugs)
-            && count($negated) === count($this->spec->rules);
-    }
-
-    private function missingBug(): ?Failure
-    {
-        foreach ($this->spec->rules as $index => $rule) {
-            if ($rule->negated && ! isset($this->bugs[$index])) {
-                return new Failure(FailureKind::BugNotFound, [], $rule);
-            }
-        }
-
-        return null;
-    }
-
-    private function firstRule(RuleKind $kind): ?Rule
-    {
-        foreach ($this->spec->rules as $rule) {
-            if ($rule->kind === $kind) {
-                return $rule;
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * @param  array{id: int, call: int, arguments: list<mixed>, job: array{class: string, position: int, label: string}|null}  $option
-     * @param  array<int, int>  $counts
-     */
-    private function step(array $option, array &$counts): Step
-    {
-        if ($option['job'] !== null) {
-            return new Step('job', [], job: $option['job']['class'], label: $option['job']['label'], position: $option['job']['position']);
-        }
-
-        $counts[$option['call']]++;
-        $callSpec = $this->spec->calls[$option['call']];
-
-        return new Step($callSpec->method, $option['arguments'], times: $callSpec->concurrent);
-    }
-
-    /**
-     * @param  array{id: int, call: int, arguments: list<mixed>, job: array{class: string, position: int, label: string}|null}  $option
-     * @return array{method: string, arguments: list<mixed>}
-     */
-    private function described(array $option): array
-    {
-        if ($option['job'] !== null) {
-            return ['method' => 'job', 'arguments' => [$option['job']['class'], $option['job']['position'], $option['job']['label']]];
-        }
-
-        return ['method' => $this->spec->calls[$option['call']]->method, 'arguments' => $option['arguments']];
-    }
-
     /**
      * @param  array<int, int>  $counts
-     * @return list<array{id: int, call: int, arguments: list<mixed>, job: array{class: string, position: int, label: string}|null}>
+     * @return list<Option>
      */
     private function available(array $counts, int $taken): array
     {
         $remaining = $this->maxSteps - $taken - 1;
-        $this->trimmed = false;
+        $calls = array_values(array_filter($this->options, fn (Option $option): bool => $this->fits($option, $counts, $remaining)));
 
-        $calls = array_values(array_filter(
-            $this->options,
-            function (array $option) use ($counts, $remaining): bool {
-                $call = $this->spec->calls[$option['call']];
+        return $this->need($counts) > $remaining ? $calls : [...$calls, ...array_map(Option::job(...), $this->store->jobs())];
+    }
 
-                if ($call->limit !== null && $counts[$option['call']] >= $call->limit) {
-                    return false;
-                }
+    /**
+     * @param  array<int, int>  $counts
+     */
+    private function trimmed(array $counts, int $taken): bool
+    {
+        $remaining = $this->maxSteps - $taken - 1;
 
-                $after = $counts;
-                $after[$option['call']]++;
+        return ($this->need($counts) > $remaining && $this->store->jobs() !== [])
+            || array_any($this->options, fn (Option $option): bool => ! $option->limitReached($counts[$option->call]) && ! $this->fits($option, $counts, $remaining));
+    }
 
-                if ($this->need($after) > $remaining) {
-                    $this->trimmed = true;
-
-                    return false;
-                }
-
-                return true;
-            },
-        ));
-
-        if ($this->need($counts) > $remaining) {
-            $this->trimmed = $this->trimmed || $this->store->jobs() !== [];
-
-            return $calls;
+    /**
+     * @param  array<int, int>  $counts
+     */
+    private function fits(Option $option, array $counts, int $remaining): bool
+    {
+        if ($option->limitReached($counts[$option->call])) {
+            return false;
         }
 
-        foreach ($this->store->jobs() as $job) {
-            $calls[] = ['id' => -1, 'call' => -1, 'arguments' => [], 'job' => $job];
-        }
+        $after = $counts;
+        $after[$option->call]++;
 
-        return $calls;
+        return $this->need($after) <= $remaining;
     }
 
     /**
@@ -551,80 +364,6 @@ final class Explorer
         }
 
         return $need;
-    }
-
-    /**
-     * @param  list<Step>  $steps
-     */
-    private function checkNever(array $steps, ?object $before): ?Failure
-    {
-        $subject = $this->store->subject();
-
-        foreach ($this->spec->rules as $index => $rule) {
-            if ($rule->kind !== RuleKind::Never || ! $rule->check instanceof Closure) {
-                continue;
-            }
-
-            if ($rule->negated && isset($this->bugs[$index])) {
-                continue;
-            }
-
-            $broken = $rule->isBeforeAfter() ? ($rule->check)($before, $subject) : ($rule->check)($subject);
-
-            if (! (bool) $broken) {
-                continue;
-            }
-
-            $lastStep = end($steps);
-            $lastCall = $lastStep === false ? false : end($lastStep->fakeCalls);
-            $site = $lastCall === false ? null : $lastCall;
-            $failure = new Failure(FailureKind::RuleBroken, $steps, $rule, file: $site?->file, line: $site?->line);
-
-            if (! $rule->negated) {
-                return $failure;
-            }
-
-            $this->bugs[$index] = $failure;
-        }
-
-        return null;
-    }
-
-    /**
-     * @param  list<Step>  $steps
-     * @param  array<int, bool>  $triggered
-     */
-    private function checkEnd(array $steps, array $triggered): ?Failure
-    {
-        $subject = $this->store->subject();
-
-        foreach ($this->spec->rules as $index => $rule) {
-            if ($rule->kind !== RuleKind::EndUp || ! $rule->check instanceof Closure) {
-                continue;
-            }
-
-            if ($rule->when instanceof Closure && ! ($triggered[$index] ?? false)) {
-                continue;
-            }
-
-            if (! (bool) ($rule->check)($subject)) {
-                return new Failure(FailureKind::EndUpMissed, $steps, $rule);
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * @param  array<int, bool>  $triggered
-     */
-    private function trigger(array &$triggered): void
-    {
-        foreach ($this->spec->rules as $index => $rule) {
-            if ($rule->kind === RuleKind::EndUp && $rule->when instanceof Closure && (bool) ($rule->when)($this->store->subject())) {
-                $triggered[$index] = true;
-            }
-        }
     }
 
     /**
@@ -680,9 +419,6 @@ final class Explorer
      */
     private function hasMore(array $counts): bool
     {
-        return $this->store->jobs() !== [] || array_any(
-            $this->options,
-            fn (array $option): bool => $this->spec->calls[$option['call']]->limit === null || $counts[$option['call']] < $this->spec->calls[$option['call']]->limit,
-        );
+        return $this->store->jobs() !== [] || array_any($this->options, fn (Option $option): bool => ! $option->limitReached($counts[$option->call]));
     }
 }

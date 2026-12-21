@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Eznix86\PestStates\Stats;
+use Eznix86\PestStates\Support\Entry;
 use PHPUnit\Framework\ExpectationFailedException;
 
 function explorationFailure(Closure $exploration): string
@@ -13,4 +15,11 @@ function explorationFailure(Closure $exploration): string
     }
 
     return '';
+}
+
+function lastExploration(): Entry
+{
+    $entries = Stats::all();
+
+    return $entries[array_key_last($entries)] ?? throw new LogicException('No exploration has run yet.');
 }

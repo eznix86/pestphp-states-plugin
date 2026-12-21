@@ -37,25 +37,17 @@ final class ObjectStore implements Store
         $this->container = Mocks::container();
         $this->clock = $spec->times === [] ? null : new Clock;
 
+        $binder = new FakeBinder($run);
         $fakes = [];
 
         foreach ($spec->fakes as $fake) {
             $mock = $this->container->mock($fake->class);
-
-            foreach ($fake->methods as $method) {
-                $outcomes = $method->outcomes;
-                $class = $fake->class;
-                $name = $method->name;
-
-                $mock->shouldReceive($name)->andReturnUsing(
-                    fn (mixed ...$arguments): mixed => $run->fake($class, $name, $outcomes, array_values($arguments))
-                );
-            }
-
+            $binder->bind($mock, $fake->class, $fake->methods);
             $fakes[$fake->class] = $mock;
         }
 
-        $this->subject = $this->build($spec, $run, new Autowire($fakes));
+        $autowire = new Autowire(fn (string $type): ?object => array_find($fakes, fn (object $fake, string $class): bool => is_a($class, $type, true)));
+        $this->subject = $this->build($spec, $binder, $autowire);
     }
 
     public function call(Step $step): void
@@ -102,13 +94,9 @@ final class ObjectStore implements Store
         $this->container = null;
     }
 
-    private function build(Spec $spec, Run $run, Autowire $autowire): object
+    private function build(Spec $spec, FakeBinder $binder, Autowire $autowire): object
     {
         if (is_object($spec->subject)) {
-            if ($spec->helpers !== []) {
-                throw new InvalidArgumentException('shouldReceive() on the subject needs a class, not an instance.');
-            }
-
             return Clones::of($spec->subject);
         }
 
@@ -125,15 +113,7 @@ final class ObjectStore implements Store
         $mock = $this->container?->mock($class, $autowire->arguments($class, $spec->constructorArgs));
         assert($mock instanceof MockInterface);
         $mock->makePartial()->shouldAllowMockingProtectedMethods();
-
-        foreach ($spec->helpers as $helper) {
-            $outcomes = $helper->outcomes;
-            $name = $helper->name;
-
-            $mock->shouldReceive($name)->andReturnUsing(
-                fn (mixed ...$arguments): mixed => $run->fake($class, $name, $outcomes, array_values($arguments))
-            );
-        }
+        $binder->bind($mock, $class, $spec->helpers);
 
         return $mock;
     }

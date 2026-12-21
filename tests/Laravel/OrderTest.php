@@ -96,7 +96,7 @@ it('skips a state that was seen, and ignoring() makes columns not count as state
 
     [$withNote, $ignoringNote] = array_slice(Stats::all(), -2);
 
-    expect($withNote['states'])->toBe(4)->and($ignoringNote['states'])->toBe(1);
+    expect($withNote->states)->toBe(4)->and($ignoringNote->states)->toBe(1);
 });
 
 it('writes a replay that fails on the double charge', function () {

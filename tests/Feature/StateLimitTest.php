@@ -2,9 +2,10 @@
 
 declare(strict_types=1);
 
+use Eznix86\PestStates\Folders;
 use Eznix86\PestStates\Settings;
+use Eznix86\PestStates\SizeGuard;
 use Eznix86\PestStates\StateSpaceTooLarge;
-use Eznix86\PestStates\Stats;
 use Eznix86\PestStates\Tests\Fixtures\Computer\Battery;
 use Eznix86\PestStates\Tests\Fixtures\Computer\Computer;
 use Eznix86\PestStates\Tests\Fixtures\Computer\PowerSupply;
@@ -42,35 +43,53 @@ it('stops a wide exploration at maxStates() and says how far it got', function (
 });
 
 it('takes the state limit from states()->maxStates() for a folder', function () {
-    Settings::folder('/virtual/limits', 4, 7);
+    $folders = new Folders;
+    $folders->add('/virtual/limits', 4, 7);
 
-    expect(Settings::maxStates('/virtual/limits/ATest.php', null))->toBe(7)
-        ->and(Settings::maxStates('/virtual/limits/ATest.php', 9))->toBe(9)
-        ->and(Settings::maxStates('/elsewhere/ATest.php', null))->toBe(Settings::DEFAULT_MAX_STATES);
+    expect($folders->maxStates('/virtual/limits/ATest.php', null))->toBe(7)
+        ->and($folders->maxStates('/virtual/limits/ATest.php', 9))->toBe(9)
+        ->and($folders->maxStates('/elsewhere/ATest.php', null))->toBe(Settings::DEFAULT_MAX_STATES);
 });
 
-it('has a default state limit that a normal exploration stays far under', function () {
-    expect(Settings::DEFAULT_MAX_STATES)->toBe(100000);
-
+it('explores a wide state space under the default state limit', function () {
     wideComputer()->maxSteps(2)->toNever(fn () => false);
+
+    expect(lastExploration()->states)->toBeGreaterThan(1);
+});
+
+it('allows 100000 states by default and stops at one more', function () {
+    $guard = new SizeGuard;
+    $guard->check(100000, 3);
+
+    expect(fn () => $guard->check(100001, 3))->toThrow(StateSpaceTooLarge::class, 'over the limit of maxStates(100000)');
 });
 
 it('stops before PHP runs out of memory', function () {
-    Settings::$memoryLimit = memory_get_usage() + 1048576;
     $message = '';
 
     try {
-        wideComputer()->maxSteps(4)->toNever(fn () => false);
+        (new SizeGuard(Settings::DEFAULT_MAX_STATES, memoryLimit: memory_get_usage()))->check(3, 2);
     } catch (StateSpaceTooLarge $e) {
         $message = $e->getMessage();
     }
 
     expect($message)
-        ->toContain('states explored at depth')
+        ->toContain('3 states explored at depth 2')
         ->toContain('of its')
         ->toContain('memory limit')
         ->toContain('Lower maxSteps()');
 });
+
+it('reads a memory limit in bytes, kilobytes, megabytes and gigabytes, and none for -1', function (string $ini, ?int $bytes) {
+    expect(SizeGuard::bytes($ini))->toBe($bytes);
+})->with([
+    'bytes' => ['1024', 1024],
+    'kilobytes' => ['2k', 2048],
+    'megabytes' => ['128M', 134217728],
+    'gigabytes' => ['2g', 2147483648],
+    'unlimited' => ['-1', null],
+    'empty' => ['', null],
+]);
 
 it('refuses a state limit below one', function () {
     expect(fn () => wideComputer()->maxStates(0))->toThrow(LogicException::class, 'maxStates() takes at least 1 state.');
@@ -88,5 +107,5 @@ it('builds no new mock class for a fake on a second exploration', function () {
 it('does not count a state again because a fake of an interface was rebuilt', function () {
     wideComputer()->maxSteps(4)->toNever(fn () => false);
 
-    expect(Stats::all()[array_key_last(Stats::all())]['states'])->toBe(11);
+    expect(lastExploration()->states)->toBe(11);
 });

@@ -92,6 +92,11 @@ final class Spec
 
     public function hasRule(RuleKind $kind): bool
     {
-        return array_any($this->rules, fn (Rule $rule): bool => $rule->kind === $kind);
+        return $this->firstRule($kind) instanceof Rule;
+    }
+
+    public function firstRule(RuleKind $kind): ?Rule
+    {
+        return array_find($this->rules, fn (Rule $rule): bool => $rule->kind === $kind);
     }
 }

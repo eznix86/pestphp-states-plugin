@@ -57,7 +57,7 @@ class Run
     }
 
     /**
-     * @param  list<array<string, mixed>>  $available
+     * @param  list<Option>  $available
      */
     public function chooseCall(array $available): int
     {
@@ -86,26 +86,29 @@ class Run
         }
 
         $index = $this->index($label, $count);
+        $this->record($index, $count);
 
+        return $options[$index];
+    }
+
+    protected function record(int $index, int $count): void
+    {
         if ($this->exhausted()) {
             $this->defaults[] = ['position' => $this->cursor, 'count' => $count, 'step' => $this->step];
         }
 
         $this->taken[] = $index;
         $this->cursor++;
-
-        return $options[$index];
     }
 
     protected function index(string $label, int $count): int
     {
-        $index = $this->prefix[$this->cursor] ?? 0;
+        return $this->within($label, $this->prefix[$this->cursor] ?? 0, $count);
+    }
 
-        if ($index >= $count) {
-            throw new LogicException(sprintf('Choice [%s] changed between replays: option %d of %d. The subject is not deterministic.', $label, $index, $count));
-        }
-
-        return $index;
+    protected function within(string $label, int $index, int $count): int
+    {
+        return $index < $count ? $index : throw new LogicException(sprintf('Choice [%s] changed between replays: option %d of %d. The subject is not deterministic.', $label, $index, $count));
     }
 
     /**
@@ -122,7 +125,7 @@ class Run
             $this->reached[$label][$index] = true;
         }
 
-        $site = $this->callSite();
+        $site = Location::callerFrame();
 
         $this->fakeCalls[] = new FakeCall($class, $method, $arguments, $outcome, $site['file'], $site['line']);
 
@@ -174,25 +177,5 @@ class Run
     public function defaults(): array
     {
         return $this->defaults;
-    }
-
-    /**
-     * @return array{file: string, line: int}
-     */
-    private function callSite(): array
-    {
-        $own = __DIR__.DIRECTORY_SEPARATOR;
-
-        foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS) as $frame) {
-            $file = $frame['file'] ?? null;
-
-            if ($file === null || str_starts_with($file, $own) || str_contains($file, DIRECTORY_SEPARATOR.'vendor'.DIRECTORY_SEPARATOR)) {
-                continue;
-            }
-
-            return ['file' => $file, 'line' => $frame['line'] ?? 0];
-        }
-
-        return ['file' => '', 'line' => 0];
     }
 }

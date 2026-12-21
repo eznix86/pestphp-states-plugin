@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use Eznix86\PestStates\Stats;
 use Eznix86\PestStates\Tests\Fixtures\Document\Document;
 use Eznix86\PestStates\Tests\Fixtures\NotAllowed;
 
@@ -49,9 +48,8 @@ it('calls a published document a stall until it is named as the end', function (
 it('does not count the revision counter as state when it is ignored', function () {
     $states = function (string ...$ignoring): int {
         document(false, ...$ignoring)()->toNever(fn () => false);
-        $entries = Stats::all();
 
-        return $entries[array_key_last($entries)]['states'];
+        return lastExploration()->states;
     };
 
     expect($states('revisions'))->toBeLessThan($states());

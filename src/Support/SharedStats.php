@@ -11,10 +11,7 @@ final class SharedStats
         return in_array($_SERVER['PARATEST'] ?? null, [1, '1'], true);
     }
 
-    /**
-     * @param  array{name: string, states: int, steps: int, seconds: float, complete: bool, paths: int, seed: int|null, notes: list<string>}  $entry
-     */
-    public static function write(array $entry): void
+    public static function write(Entry $entry): void
     {
         $directory = self::directory();
 
@@ -22,11 +19,11 @@ final class SharedStats
             return;
         }
 
-        file_put_contents($directory.DIRECTORY_SEPARATOR.getmypid().'.jsonl', json_encode($entry, JSON_THROW_ON_ERROR)."\n", FILE_APPEND | LOCK_EX);
+        file_put_contents($directory.DIRECTORY_SEPARATOR.getmypid().'.jsonl', json_encode($entry->toArray(), JSON_THROW_ON_ERROR)."\n", FILE_APPEND | LOCK_EX);
     }
 
     /**
-     * @return list<array{name: string, states: int, steps: int, seconds: float, complete: bool, paths: int, seed: int|null, notes: list<string>}>
+     * @return list<Entry>
      */
     public static function collect(): array
     {
@@ -39,10 +36,10 @@ final class SharedStats
             $lines = file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
 
             foreach ($lines === false ? [] : $lines as $line) {
-                $entry = json_decode($line, true);
+                $entry = Entry::fromArray(json_decode($line, true));
 
-                if (is_array($entry) && is_string($entry['name'] ?? null) && is_int($entry['states'] ?? null) && is_int($entry['steps'] ?? null) && is_float($entry['seconds'] ?? null) && is_bool($entry['complete'] ?? null) && is_int($entry['paths'] ?? null) && (is_int($entry['seed'] ?? null) || ($entry['seed'] ?? null) === null) && is_array($entry['notes'] ?? null)) {
-                    $entries[] = ['name' => $entry['name'], 'states' => $entry['states'], 'steps' => $entry['steps'], 'seconds' => $entry['seconds'], 'complete' => $entry['complete'], 'paths' => $entry['paths'], 'seed' => $entry['seed'] ?? null, 'notes' => array_values(array_filter($entry['notes'], is_string(...)))];
+                if ($entry instanceof Entry) {
+                    $entries[] = $entry;
                 }
             }
 

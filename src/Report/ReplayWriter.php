@@ -41,7 +41,7 @@ final class ReplayWriter
     {
         $base = (string) preg_replace('/Test$/', '', pathinfo($spec->testFile, PATHINFO_FILENAME));
 
-        return (Settings::replayFolder() ?? dirname($spec->testFile).DIRECTORY_SEPARATOR.'Replays').DIRECTORY_SEPARATOR.$base.$this->studly($spec->testName).'Test.php';
+        return (Settings::folders()->replayFolder() ?? dirname($spec->testFile).DIRECTORY_SEPARATOR.'Replays').DIRECTORY_SEPARATOR.$base.$this->studly($spec->testName).'Test.php';
     }
 
     public function render(Spec $spec, Failure $failure): string

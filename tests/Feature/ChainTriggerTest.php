@@ -3,33 +3,45 @@
 declare(strict_types=1);
 
 use Eznix86\PestStates\Stats;
+use Eznix86\PestStates\Tests\Fixtures\Counter;
 use Eznix86\PestStates\Tests\Fixtures\Gate;
 use Eznix86\PestStates\Tests\Fixtures\NotAllowed;
 use Eznix86\PestStates\Tests\Support;
 use Pest\Expectation;
 
-const SUITES = 'tests/Fixtures/Suites/';
-
 it('fails the test when a chained rule is broken', function () {
-    [$code, $output] = Support::pest([SUITES.'BrokenRule.php']);
+    $message = explorationFailure(fn () => expect(Counter::class)
+        ->canReceive('increment')
+        ->toNever(fn (Counter $c) => $c->count() >= 2));
 
-    expect($code)->toBeGreaterThan(0)->and($output)->toContain('toNever broken, after 2 steps');
+    expect($message)->toContain('toNever broken, after 2 steps');
 });
 
 it('fails the test when only the last rule of a chain is broken', function () {
-    [$code, $output] = Support::pest([SUITES.'StallAtTheEnd.php']);
+    $message = explorationFailure(fn () => expect(Gate::class)
+        ->with(jams: true)
+        ->canReceive('coin')
+        ->canReceive('push')
+        ->mayThrow(NotAllowed::class)
+        ->toNever(fn (Gate $g) => false)
+        ->toEndUp(fn (Gate $g) => true)
+        ->toNeverStall());
 
-    expect($code)->toBeGreaterThan(0)->and($output)->toContain('toNeverStall: stuck')->and($output)->toContain('coin() and push() all throw');
+    expect($message)->toContain('toNeverStall: stuck')->toContain('coin() and push() all throw');
 });
 
 it('passes when no rule in the chain is broken', function () {
-    [$code, $output] = Support::pest([SUITES.'PassingRules.php']);
-
-    expect($code)->toBe(0)->and($output)->toContain('2 passed');
+    expect(explorationFailure(fn () => expect(Gate::class)
+        ->canReceive('coin')
+        ->canReceive('push')
+        ->mayThrow(NotAllowed::class)
+        ->toNever(fn (Gate $g) => false)
+        ->toEndUp(fn (Gate $g) => true)
+        ->toNeverStall()))->toBe('');
 });
 
 it('treats a chain without rules as an error and not as a pass', function () {
-    [$code, $output] = Support::pest([SUITES.'NoRules.php']);
+    [$code, $output] = Support::pest([Support::NO_RULES]);
 
     expect($code)->toBeGreaterThan(0)->and($output)->toContain('This exploration has no rules');
 });
@@ -95,4 +107,21 @@ it('keeps a reused chain safe when ignoring() is called twice with the same fiel
     });
 
     expect($explorations)->toBe(1);
+});
+
+it('keeps the exception of a test that fails before its chain is finished as the previous of the chain error', function () {
+    $failing = function () {
+        $chain = expect(Gate::class)->canReceive('coin');
+
+        throw new RuntimeException('the original failure');
+    };
+
+    try {
+        $failing();
+    } catch (Throwable $thrown) {
+    }
+
+    expect($thrown)->toBeInstanceOf(LogicException::class)
+        ->and($thrown->getMessage())->toContain('This exploration has no rules')
+        ->and($thrown->getPrevious()?->getMessage())->toBe('the original failure');
 });

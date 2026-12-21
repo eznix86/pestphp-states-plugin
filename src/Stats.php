@@ -4,21 +4,18 @@ declare(strict_types=1);
 
 namespace Eznix86\PestStates;
 
+use Eznix86\PestStates\Support\Entry;
 use Eznix86\PestStates\Support\SharedStats;
 
 final class Stats
 {
     /**
-     * @var list<array{name: string, states: int, steps: int, seconds: float, complete: bool, paths: int, seed: int|null, notes: list<string>}>
+     * @var list<Entry>
      */
     private static array $entries = [];
 
-    /**
-     * @param  list<string>  $notes
-     */
-    public static function record(string $name, int $states, int $steps, float $seconds, bool $complete, int $paths, ?int $seed = null, array $notes = []): void
+    public static function record(Entry $entry): void
     {
-        $entry = ['name' => $name, 'states' => $states, 'steps' => $steps, 'seconds' => $seconds, 'complete' => $complete, 'paths' => $paths, 'seed' => $seed, 'notes' => $notes];
         self::$entries[] = $entry;
 
         if (SharedStats::shared()) {
@@ -27,7 +24,7 @@ final class Stats
     }
 
     /**
-     * @return list<array{name: string, states: int, steps: int, seconds: float, complete: bool, paths: int, seed: int|null, notes: list<string>}>
+     * @return list<Entry>
      */
     public static function all(): array
     {
@@ -43,10 +40,5 @@ final class Stats
         return $complete
             ? sprintf('%d states · complete · %.2fs', $states, $seconds)
             : sprintf('%d states · %d steps (bounded) · %.2fs', $states, $steps, $seconds);
-    }
-
-    public static function reset(): void
-    {
-        self::$entries = [];
     }
 }

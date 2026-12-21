@@ -1,0 +1,125 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Eznix86\PestStates;
+
+use Closure;
+use Eznix86\PestStates\Result\Failure;
+use Eznix86\PestStates\Result\FailureKind;
+use Eznix86\PestStates\Result\Step;
+use Eznix86\PestStates\Spec\Rule;
+use Eznix86\PestStates\Spec\RuleKind;
+use Eznix86\PestStates\Spec\Spec;
+use Eznix86\PestStates\Store\Store;
+
+final class RuleChecker
+{
+    /**
+     * @var array<int, Failure>
+     */
+    private array $bugs = [];
+
+    public function __construct(private readonly Spec $spec, private readonly Store $store) {}
+
+    public function needsBefore(): bool
+    {
+        return array_any($this->spec->rules, fn (Rule $rule): bool => $rule->isBeforeAfter());
+    }
+
+    /**
+     * @param  list<Step>  $steps
+     */
+    public function never(array $steps, ?object $before): ?Failure
+    {
+        $subject = $this->store->subject();
+
+        foreach ($this->spec->rules as $index => $rule) {
+            if ($rule->kind !== RuleKind::Never || ! $rule->check instanceof Closure) {
+                continue;
+            }
+
+            if ($rule->negated && isset($this->bugs[$index])) {
+                continue;
+            }
+
+            $broken = $rule->isBeforeAfter() ? ($rule->check)($before, $subject) : ($rule->check)($subject);
+
+            if (! (bool) $broken) {
+                continue;
+            }
+
+            $lastStep = end($steps);
+            $site = $lastStep === false ? false : end($lastStep->fakeCalls);
+            $failure = new Failure(FailureKind::RuleBroken, $steps, $rule, file: $site === false ? null : $site->file, line: $site === false ? null : $site->line);
+
+            if (! $rule->negated) {
+                return $failure;
+            }
+
+            $this->bugs[$index] = $failure;
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  list<Step>  $steps
+     * @param  array<int, bool>  $triggered
+     */
+    public function end(array $steps, array $triggered): ?Failure
+    {
+        $subject = $this->store->subject();
+
+        foreach ($this->spec->rules as $index => $rule) {
+            if ($rule->kind !== RuleKind::EndUp || ! $rule->check instanceof Closure) {
+                continue;
+            }
+
+            if ($rule->when instanceof Closure && ! ($triggered[$index] ?? false)) {
+                continue;
+            }
+
+            if (! (bool) ($rule->check)($subject)) {
+                return new Failure(FailureKind::EndUpMissed, $steps, $rule);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<int, bool>  $triggered
+     * @return array<int, bool>
+     */
+    public function trigger(array $triggered): array
+    {
+        foreach ($this->spec->rules as $index => $rule) {
+            if ($rule->kind === RuleKind::EndUp && $rule->when instanceof Closure && (bool) ($rule->when)($this->store->subject())) {
+                $triggered[$index] = true;
+            }
+        }
+
+        return $triggered;
+    }
+
+    public function satisfied(): bool
+    {
+        $negated = array_filter($this->spec->rules, fn (Rule $rule): bool => $rule->negated);
+
+        return $negated !== []
+            && count($negated) === count($this->bugs)
+            && count($negated) === count($this->spec->rules);
+    }
+
+    public function missingBug(): ?Failure
+    {
+        foreach ($this->spec->rules as $index => $rule) {
+            if ($rule->negated && ! isset($this->bugs[$index])) {
+                return new Failure(FailureKind::BugNotFound, [], $rule);
+            }
+        }
+
+        return null;
+    }
+}

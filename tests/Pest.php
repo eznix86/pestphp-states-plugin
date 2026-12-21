@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use Eznix86\PestStates\Settings;
 use Eznix86\PestStates\Tests\LaravelTestCase;
 use Eznix86\PestStates\Tests\Support;
 use Orchestra\Testbench\TestCase;
@@ -10,13 +9,7 @@ use Orchestra\Testbench\TestCase;
 states()->maxSteps(4)->in('States');
 
 pest()->beforeEach(function (): void {
-    Settings::$stepsOverride = null;
-    Settings::$random = false;
-    Settings::$seed = null;
-    Settings::$walks = Settings::DEFAULT_WALKS;
-    Settings::$writeReplays = false;
-    Settings::$memoryLimit = null;
-    Settings::$replayFolder = Support::freshReplayFolder();
+    Support::isolate();
 })->afterEach(function (): void {
     Support::removeReplayFolder();
 })->in('Feature', 'Unit', 'States', 'Laravel');

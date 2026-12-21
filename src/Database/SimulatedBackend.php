@@ -10,7 +10,7 @@ use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Grammars\Grammar;
 use PDO;
 
-final class SimulatedBackend implements Backend
+final class SimulatedBackend implements Simulation
 {
     private const string SAVEPOINT = 'pest_states_step';
 
@@ -51,7 +51,7 @@ final class SimulatedBackend implements Backend
 
     public function start(Scheduler $scheduler, int $requests): void
     {
-        Scheduler::attach($this->connection, true);
+        Scheduler::attach($this->connection);
 
         $this->level = $this->connection->transactionLevel();
         $this->grammar = $this->connection->getQueryGrammar();
