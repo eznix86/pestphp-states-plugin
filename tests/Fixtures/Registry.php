@@ -8,6 +8,8 @@ final class Registry
 {
     public static int $count = 0;
 
+    public static int $total = 0;
+
     /**
      * @var list<string>
      */

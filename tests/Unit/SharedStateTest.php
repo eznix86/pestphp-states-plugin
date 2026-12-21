@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 use Eznix86\PestStates\Store\SharedState;
 use Eznix86\PestStates\Tests\Fixtures\Counter;
+use Eznix86\PestStates\Tests\Fixtures\Latecomer;
 use Eznix86\PestStates\Tests\Fixtures\Registry;
+use Eznix86\PestStates\Tests\Fixtures\Shelf;
 use Illuminate\Support\Str;
 
 afterEach(function () {
     Registry::$count = 0;
+    Registry::$total = 0;
+    Shelf::$count = 0;
     Registry::$entries = [];
 });
 
@@ -66,4 +70,40 @@ it('ignores the singletons of vendor code', function () {
     $list->append('a');
 
     expect($state->fingerprint())->toBe($before);
+});
+
+it('tells apart a value moved from one static to another', function (Closure $first, Closure $second) {
+    $state = new SharedState([]);
+
+    $first();
+    $before = $state->fingerprint();
+    Registry::$count = 0;
+    Registry::$total = 0;
+    Shelf::$count = 0;
+    $second();
+
+    expect($state->fingerprint())->not->toBe($before);
+})->with([
+    'in one class' => [fn () => Registry::$count = 1, fn () => Registry::$total = 1],
+    'between two classes' => [fn () => Registry::$count = 1, fn () => Shelf::$count = 1],
+]);
+
+it('tells apart a value moved from one singleton to another', function () {
+    $counter = new Counter;
+    $counter->increment();
+    $state = new SharedState(['first' => $counter, 'second' => new Counter]);
+    $before = $state->fingerprint();
+
+    $swapped = new SharedState(['first' => new Counter, 'second' => $counter]);
+
+    expect($swapped->fingerprint())->not->toBe($before);
+});
+
+it('looks at a static without a default only once it holds a value', function () {
+    $state = new SharedState([]);
+    $before = $state->fingerprint();
+
+    Latecomer::$late = isset(Latecomer::$late) ? Latecomer::$late + 1 : 1;
+
+    expect($state->fingerprint())->not->toBe($before);
 });

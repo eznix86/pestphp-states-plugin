@@ -18,6 +18,7 @@ use Eznix86\PestStates\Queue\CapturedQueue;
 use Eznix86\PestStates\Queue\JobRunner;
 use Eznix86\PestStates\Result\Step;
 use Eznix86\PestStates\Run;
+use Eznix86\PestStates\Spec\CallSpec;
 use Eznix86\PestStates\Spec\Spec;
 use Eznix86\PestStates\Support\MethodCall;
 use Eznix86\PestStates\Support\Mocks;
@@ -67,6 +68,8 @@ final class DatabaseStore implements Store
 
     private bool $listening = false;
 
+    private bool $watching = false;
+
     private ?Model $model = null;
 
     private ?object $service = null;
@@ -89,7 +92,12 @@ final class DatabaseStore implements Store
 
     private bool $started = false;
 
-    public function __construct(private readonly bool $reduceRaces = true) {}
+    private readonly Touches $touches;
+
+    public function __construct(private readonly bool $reduceRaces = true)
+    {
+        $this->touches = new Touches;
+    }
 
     public function start(Spec $spec, Run $run): void
     {
@@ -130,6 +138,7 @@ final class DatabaseStore implements Store
         $this->bindFakes($spec, $binder);
         $this->bindQueue($spec);
         $this->clock = $spec->times === [] && ! $spec->queue ? null : new Clock;
+        $this->share($spec);
         $this->scoped = $this->containerInstances();
         $subject = $spec->subject;
 
@@ -147,7 +156,7 @@ final class DatabaseStore implements Store
     public function call(Step $step): void
     {
         $this->clock?->apply($step);
-        $scope = new Scope($this->app, $this->scoped, new SharedState($this->scoped));
+        $scope = new Scope($this->app, $this->scoped, new SharedState($this->scoped, $this->touches));
         $requests = array_map(fn (int $id): Closure => $this->request($step, $scope, $id), range(1, $step->times));
 
         if ($step->times === 1 && ! $this->spec->mayCrash) {
@@ -268,6 +277,26 @@ final class DatabaseStore implements Store
         $this->app->instance('queue', $this->queue);
         $this->listenForCommits();
         Facade::clearResolvedInstance('queue');
+    }
+
+    private function share(Spec $spec): void
+    {
+        if (! array_any($spec->calls, fn (CallSpec $call): bool => $call->concurrent > 1)) {
+            return;
+        }
+
+        $this->app->loadDeferredProviders();
+
+        foreach (['cache', 'session'] as $abstract) {
+            if ($this->app->bound($abstract)) {
+                $this->app->make($abstract);
+            }
+        }
+
+        if (! $this->watching) {
+            $this->watching = true;
+            $this->app->make(Dispatcher::class)->listen('Illuminate\\Cache\\Events\\*', fn (): int => $this->touches->count++);
+        }
     }
 
     private function listenForCommits(): void

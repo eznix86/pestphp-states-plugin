@@ -12,6 +12,7 @@ use Eznix86\PestStates\Spec\Rule;
 use Eznix86\PestStates\Spec\RuleKind;
 use Eznix86\PestStates\Spec\Spec;
 use Eznix86\PestStates\Stores;
+use Eznix86\PestStates\Tests\Fixtures\Laravel\ExternalStore;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\OutOfStock;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Product;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Purchase;
@@ -126,4 +127,29 @@ it('keeps both orders of requests that change the same static after touching dif
     $reduced = raceRun('stamp', 2, true, $last);
 
     expect($full['ends'])->toBe(['1', '2'])->and($reduced['ends'])->toBe($full['ends']);
+});
+
+it('keeps both orders of requests that pass a flag through state Laravel keeps in memory', function (string $method) {
+    DB::table('products')->insert(['stock' => 1]);
+    config(['session.driver' => 'array']);
+    $stocks = fn (): string => implode(',', DB::table('products')->orderBy('id')->pluck('stock')->all());
+    $full = raceRun($method, 2, false, $stocks);
+    $reduced = raceRun($method, 2, true, $stocks);
+
+    expect($full['ends'])->toHaveCount(2)->and($reduced['ends'])->toBe($full['ends']);
+})->with([
+    'array cache' => 'relayCache',
+    'array session' => 'relaySession',
+    'rate limiter' => 'relayLimiter',
+]);
+
+it('keeps both orders of requests that pass a flag through a cache it cannot look into', function () {
+    app()->afterResolving('cache', fn ($cache) => $cache->extend('external', fn ($app) => $cache->repository(new ExternalStore)));
+    config(['cache.stores.external' => ['driver' => 'external'], 'cache.default' => 'external']);
+    DB::table('products')->insert(['stock' => 1]);
+    $stocks = fn (): string => implode(',', DB::table('products')->orderBy('id')->pluck('stock')->all());
+    $full = raceRun('relayCache', 2, false, $stocks);
+    $reduced = raceRun('relayCache', 2, true, $stocks);
+
+    expect($full['ends'])->toHaveCount(2)->and($reduced['ends'])->toBe($full['ends']);
 });

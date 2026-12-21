@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace Eznix86\PestStates\Tests\Fixtures\Laravel;
 
+use Closure;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 
 final class Product extends Model
 {
@@ -95,6 +98,21 @@ final class Product extends Model
         self::$last = $row;
     }
 
+    public function relayCache(): void
+    {
+        $this->relay(fn () => Cache::put('flag', true), fn (): bool => Cache::has('flag'));
+    }
+
+    public function relaySession(): void
+    {
+        $this->relay(fn () => session()->put('flag', true), fn (): bool => session()->has('flag'));
+    }
+
+    public function relayLimiter(): void
+    {
+        $this->relay(fn () => RateLimiter::hit('flag'), fn (): bool => RateLimiter::attempts('flag') > 0);
+    }
+
     public function lockEither(): void
     {
         DB::transaction(function (): void {
@@ -107,6 +125,24 @@ final class Product extends Model
     protected static function newFactory(): Factory
     {
         return ProductFactory::new();
+    }
+
+    /**
+     * @param  Closure(): mixed  $raise
+     * @param  Closure(): bool  $look
+     */
+    private function relay(Closure $raise, Closure $look): void
+    {
+        $row = 1 + (self::$turn++ % 2);
+        self::query()->whereKey($row)->increment('stock');
+
+        if ($row === 1) {
+            $raise();
+
+            return;
+        }
+
+        self::query()->whereKey($row)->update(['stock' => $look() ? 10 : 20]);
     }
 
     private function sell(?self $product): void

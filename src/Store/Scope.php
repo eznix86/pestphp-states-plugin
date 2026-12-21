@@ -12,31 +12,41 @@ use ReflectionProperty;
 
 final class Scope implements Isolation
 {
-    private readonly ReflectionProperty $instances;
+    private const array REGISTRY = ['instances', 'bindings', 'resolved', 'aliases', 'abstractAliases', 'extenders'];
 
     /**
-     * @var array<array-key, mixed>
+     * @var array<string, ReflectionProperty>
+     */
+    private readonly array $properties;
+
+    /**
+     * @var array<string, mixed>
      */
     private readonly array $main;
 
     /**
-     * @var array<int, array<array-key, mixed>>
+     * @var array<string, mixed>
+     */
+    private readonly array $base;
+
+    /**
+     * @var array<int, array<string, mixed>>
      */
     private array $requests = [];
 
     private ?int $current = null;
 
     /**
-     * @param  array<array-key, mixed>  $base
+     * @param  array<array-key, mixed>  $instances  the singletons a request starts with
      */
     public function __construct(
         private readonly Container $app,
-        private readonly array $base,
+        array $instances,
         private readonly SharedState $state,
     ) {
-        $this->instances = new ReflectionProperty(Container::class, 'instances');
-        $instances = $this->instances->getValue($this->app);
-        $this->main = is_array($instances) ? $instances : [];
+        $this->properties = array_map(fn (string $name): ReflectionProperty => new ReflectionProperty(Container::class, $name), array_combine(self::REGISTRY, self::REGISTRY));
+        $this->main = $this->capture();
+        $this->base = ['instances' => $instances] + $this->main;
     }
 
     public function enter(int $id): void
@@ -78,17 +88,27 @@ final class Scope implements Isolation
     private function save(): void
     {
         if ($this->current !== null) {
-            $instances = $this->instances->getValue($this->app);
-            $this->requests[$this->current] = is_array($instances) ? $instances : [];
+            $this->requests[$this->current] = $this->capture();
         }
     }
 
     /**
-     * @param  array<array-key, mixed>  $instances
+     * @return array<string, mixed>
      */
-    private function install(array $instances): void
+    private function capture(): array
     {
-        $this->instances->setValue($this->app, $instances);
+        return array_map(fn (ReflectionProperty $property): mixed => $property->getValue($this->app), $this->properties);
+    }
+
+    /**
+     * @param  array<string, mixed>  $registry
+     */
+    private function install(array $registry): void
+    {
+        foreach ($this->properties as $name => $property) {
+            $property->setValue($this->app, $registry[$name]);
+        }
+
         Facade::clearResolvedInstances();
     }
 }

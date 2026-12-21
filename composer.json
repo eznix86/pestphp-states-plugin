@@ -52,7 +52,7 @@
         "test:unit": "pest --colors=always",
         "test:mutate": [
             "Composer\\Config::disableProcessTimeout",
-            "pest --mutate --parallel --no-cache --path=src/Explorer.php,src/Run.php,src/ScriptedRun.php,src/RandomRun.php,src/Option.php,src/RuleChecker.php,src/CoverageNotes.php,src/Folders.php,src/Settings.php,src/SizeGuard.php,src/Stores.php,src/Node.php,src/Item.php,src/Walks.php,src/Support/Entry.php,src/Store/Autowire.php,src/Spec --min=80 --colors=always"
+            "pest --mutate --parallel --no-cache --path=src/Explorer.php,src/Run.php,src/ScriptedRun.php,src/RandomRun.php,src/Option.php,src/RuleChecker.php,src/CoverageNotes.php,src/Folders.php,src/Settings.php,src/SizeGuard.php,src/Stores.php,src/Node.php,src/Item.php,src/Walks.php,src/Support/Entry.php,src/Store/Autowire.php,src/Store/Scope.php,src/Store/SharedState.php,src/Database/Footprint.php,src/Database/Access.php,src/Database/Pruned.php,src/Spec --min=80 --colors=always"
         ],
         "test:mysql": "DB_CONNECTION=mysql pest --colors=always tests/Laravel",
         "test:mariadb": "DB_CONNECTION=mariadb pest --colors=always tests/Laravel",
