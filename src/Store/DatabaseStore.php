@@ -148,7 +148,7 @@ final class DatabaseStore implements Store
         }
 
         $backend = $this->real instanceof RealConnections ? new RealBackend($this->real) : new SimulatedBackend($this->connection);
-        $failures = (new Scheduler($this->connection, $this->run, $step, $this->spec->mayCrash, $backend, $this->reduceRaces && ! $this->spec->queue && $this->run->reduces()))->run($requests);
+        $failures = (new Scheduler($this->connection, $this->run, $step, $this->spec->mayCrash, $backend, $this->reduceRaces && ! $this->spec->queue))->run($requests);
         $this->queue?->dropDeferred();
 
         foreach ($failures as $failure) {

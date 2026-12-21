@@ -109,19 +109,10 @@ it('keeps a reused chain safe when ignoring() is called twice with the same fiel
     expect($explorations)->toBe(1);
 });
 
-it('keeps the exception of a test that fails before its chain is finished as the previous of the chain error', function () {
-    $failing = function () {
-        $chain = expect(Gate::class)->canReceive('coin');
+it('shows the exception of a test that fails while its chain is still open, not the open chain', function () {
+    [$code, $output] = Support::pest([Support::OPEN_CHAIN_THEN_FAILS]);
 
-        throw new RuntimeException('the original failure');
-    };
-
-    try {
-        $failing();
-    } catch (Throwable $thrown) {
-    }
-
-    expect($thrown)->toBeInstanceOf(LogicException::class)
-        ->and($thrown->getMessage())->toContain('This exploration has no rules')
-        ->and($thrown->getPrevious()?->getMessage())->toBe('the original failure');
+    expect($code)->toBeGreaterThan(0)
+        ->and($output)->toContain('the original failure')
+        ->and($output)->not->toContain('This exploration has no rules');
 });

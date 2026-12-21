@@ -49,6 +49,14 @@ final class Builder
         }
 
         $this->armed = false;
+        $unfinished = $this->unfinished();
+
+        if ($unfinished instanceof LogicException) {
+            UnfinishedChains::report($unfinished);
+
+            return;
+        }
+
         $this->finish();
     }
 
@@ -257,20 +265,17 @@ final class Builder
         }
     }
 
+    private function unfinished(): ?LogicException
+    {
+        return match (true) {
+            $this->atMost => new LogicException('atMost() must be followed by once(), twice() or times().'),
+            $this->spec->rules === [] => new LogicException('This exploration has no rules. End the chain with toNever(), toEndUp() or toNeverStall().'),
+            default => $this->danglingWhen() ?? ($this->spec->calls === [] ? new LogicException('This exploration has no calls. Add canReceive() with the methods to try.') : null),
+        };
+    }
+
     private function finish(): void
     {
-        $this->assertLimitGiven();
-
-        if ($this->spec->rules === []) {
-            throw new LogicException('This exploration has no rules. End the chain with toNever(), toEndUp() or toNeverStall().');
-        }
-
-        $this->assertNoDanglingWhen();
-
-        if ($this->spec->calls === []) {
-            throw new LogicException('This exploration has no calls. Add canReceive() with the methods to try.');
-        }
-
         $this->defineFakes();
 
         $folders = Settings::folders();

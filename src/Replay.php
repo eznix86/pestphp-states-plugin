@@ -8,6 +8,7 @@ use Closure;
 use Eznix86\PestStates\Report\Trace;
 use Eznix86\PestStates\Result\Failure;
 use Eznix86\PestStates\Result\FailureKind;
+use Eznix86\PestStates\Result\Outcome;
 use Eznix86\PestStates\Result\Result;
 use Eznix86\PestStates\Result\Status;
 use Eznix86\PestStates\Result\Step;
@@ -214,6 +215,8 @@ final class Replay
      */
     private array $lastSteps = [];
 
+    private ?string $drift = null;
+
     /**
      * @param  list<int|array{class: string, position: int}>  $scripted
      */
@@ -243,13 +246,8 @@ final class Replay
      */
     private function execute(int $maxSteps, array $script, bool $probe = false): Failure|Status|null
     {
-        $store = Stores::for($this->spec);
-
-        try {
-            $outcome = (new Explorer($this->spec, $store, $maxSteps))->replay($this->scripted($script));
-        } finally {
-            $store->stop();
-        }
+        $run = $this->scripted($script);
+        $outcome = $this->play($maxSteps, $run);
 
         $this->lastSteps = $probe ? $this->lastSteps : $outcome->steps;
 
@@ -261,19 +259,81 @@ final class Replay
             return new Failure(FailureKind::Refused, $outcome->steps);
         }
 
-        return $outcome->failure;
+        return $outcome->failure ?? $this->remainingOrders($maxSteps, $script, $run);
+    }
+
+    private function play(int $maxSteps, ScriptedRun $run): Outcome
+    {
+        $store = Stores::for($this->spec);
+
+        try {
+            return (new Explorer($this->spec, $store, $maxSteps))->replay($run);
+        } finally {
+            $store->stop();
+        }
     }
 
     /**
      * @param  list<int|array{class: string, position: int}>  $script
      */
-    private function scripted(array $script): ScriptedRun
+    private function remainingOrders(int $maxSteps, array $script, ScriptedRun $recorded): ?Failure
+    {
+        $guard = new SizeGuard;
+        $pending = $this->alternatives($recorded);
+        $tried = 0;
+
+        while (($forced = array_pop($pending)) !== null) {
+            $guard->check(++$tried, $maxSteps);
+            $run = $this->scripted($script, $forced);
+            $outcome = $this->play($maxSteps, $run);
+
+            if ($outcome->failure instanceof Failure) {
+                $this->lastSteps = $outcome->steps;
+                $this->drift = sprintf('The recorded order stopped fitting at query %d. This other order breaks the rule.', $recorded->divergedAt());
+
+                return $outcome->failure;
+            }
+
+            array_push($pending, ...$this->alternatives($run));
+        }
+
+        return null;
+    }
+
+    /**
+     * @return list<array<int, int>>
+     */
+    private function alternatives(ScriptedRun $run): array
+    {
+        $forced = $run->forced();
+        $from = $forced === [] ? -1 : max(array_keys($forced));
+        $alternatives = [];
+
+        foreach ($run->branches() as $branch) {
+            if ($branch['position'] <= $from) {
+                continue;
+            }
+
+            for ($index = 1; $index < $branch['count']; $index++) {
+                $alternatives[] = $forced + [$branch['position'] => $index];
+            }
+        }
+
+        return $alternatives;
+    }
+
+    /**
+     * @param  list<int|array{class: string, position: int}>  $script
+     * @param  array<int, int>  $forced
+     */
+    private function scripted(array $script, array $forced = []): ScriptedRun
     {
         return new ScriptedRun(
             $script,
             $this->outcomes,
             array_map(fn (array $call): array => $call['schedule'], $this->script),
             array_map(fn (array $call): ?string => $call['time'], $this->script),
+            $forced,
         );
     }
 
@@ -320,7 +380,7 @@ final class Replay
             throw $failure->exception;
         }
 
-        throw new ExpectationFailedException(Trace::render($this->spec, new Result($failure, 1, count($failure->steps), 0.0), null, null));
+        throw new ExpectationFailedException(Trace::render($this->spec, new Result($failure, 1, count($failure->steps), 0.0), $this->drift, null));
     }
 
     /**

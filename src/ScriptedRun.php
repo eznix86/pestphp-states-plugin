@@ -22,13 +22,23 @@ final class ScriptedRun extends Run
 
     private ?string $time = null;
 
+    private bool $diverged = false;
+
+    private ?int $divergedAt = null;
+
+    /**
+     * @var list<array{position: int, count: int}>
+     */
+    private array $branches = [];
+
     /**
      * @param  list<int|array{class: string, position: int}>  $script  an option index, or the job to run
      * @param  array<string, list<mixed>>  $outcomes
      * @param  list<list<int>>  $schedules  one list of scheduler events per step
      * @param  list<string|null>  $times  one time per step
+     * @param  array<int, int>  $forced  an option index per choice position, taken once the recorded order stopped fitting
      */
-    public function __construct(private readonly array $script, private array $outcomes, private readonly array $schedules = [], private readonly array $times = [])
+    public function __construct(private readonly array $script, private array $outcomes, private readonly array $schedules = [], private readonly array $times = [], private readonly array $forced = [])
     {
         parent::__construct();
     }
@@ -44,7 +54,28 @@ final class ScriptedRun extends Run
 
     public function reduces(): bool
     {
-        return false;
+        return $this->diverged;
+    }
+
+    public function divergedAt(): ?int
+    {
+        return $this->divergedAt;
+    }
+
+    /**
+     * @return list<array{position: int, count: int}>
+     */
+    public function branches(): array
+    {
+        return $this->branches;
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    public function forced(): array
+    {
+        return $this->forced;
     }
 
     public function exhausted(): bool
@@ -102,9 +133,19 @@ final class ScriptedRun extends Run
      */
     private function scheduled(array $options): int
     {
-        $index = array_search($this->events[$this->eventCursor++] ?? null, $options, true);
+        $forced = $this->forced[$this->cursor()] ?? null;
+        $recorded = $this->events[$this->eventCursor++] ?? null;
+        $index = $this->diverged || $forced !== null ? false : array_search($recorded, $options, true);
 
-        return is_int($index) ? $index : 0;
+        if (is_int($index)) {
+            return $index;
+        }
+
+        $this->diverged = true;
+        $this->divergedAt ??= $this->eventCursor;
+        $this->branches[] = ['position' => $this->cursor(), 'count' => count($options)];
+
+        return $this->within('schedule', $forced ?? 0, count($options));
     }
 
     /**

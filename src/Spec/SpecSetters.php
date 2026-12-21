@@ -74,10 +74,17 @@ trait SpecSetters
         return $this;
     }
 
+    private function danglingWhen(): ?LogicException
+    {
+        return $this->pendingWhen instanceof Closure ? new LogicException('whenever() must be followed by toEndUp().') : null;
+    }
+
     private function assertNoDanglingWhen(): void
     {
-        if ($this->pendingWhen instanceof Closure) {
-            throw new LogicException('whenever() must be followed by toEndUp().');
+        $dangling = $this->danglingWhen();
+
+        if ($dangling instanceof LogicException) {
+            throw $dangling;
         }
     }
 }

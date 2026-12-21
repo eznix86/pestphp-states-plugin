@@ -91,6 +91,11 @@ class Run
         return $options[$index];
     }
 
+    protected function cursor(): int
+    {
+        return $this->cursor;
+    }
+
     protected function record(int $index, int $count): void
     {
         if ($this->exhausted()) {

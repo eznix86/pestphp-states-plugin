@@ -245,6 +245,8 @@ it('replay: never charges twice', function () {
 2. Run the state test again to look for other paths to the same bug.
 3. Commit the replay as a regression test.
 
+A race replay follows its recorded query order for as long as the code still runs the same queries. After a fix the code may run others, and the recorded order stops fitting. The replay then tries every remaining order, and it fails only if one of them breaks a rule.
+
 Replays go into a `Replays` folder next to the failing test. To change the folder, use `states()->replaysIn('Replays')` in `tests/Pest.php` (relative to that file) or the `PEST_STATES_REPLAYS` variable. To turn them off, run with `--no-replays`.
 
 ## Coverage notes

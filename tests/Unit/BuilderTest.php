@@ -18,6 +18,11 @@ it('refuses a chain misuse with a message that says what to do', function (Closu
     'atMost() without canReceive()' => [fn () => expect(Gate::class)->atMost(), 'atMost() must come right after canReceive().'],
     'atTimes() without a time' => [fn () => expect(Gate::class)->atTimes(), 'atTimes() needs at least one time.'],
     'mayThrow() with a class that is not an exception' => [fn () => expect(Gate::class)->mayThrow(Gate::class), 'mayThrow() takes exception classes, ['.Gate::class.'] is not one.'],
+]);
+
+it('reports a chain that is left unfinished once the test is over', function (Closure $chain, string $message) {
+    expect(unfinishedChain($chain))->toContain($message);
+})->with([
     'a chain with no calls' => [fn () => expect(Gate::class)->toNever(fn () => false), 'This exploration has no calls.'],
     'a whenever() with no toEndUp()' => [fn () => expect(Gate::class)->canReceive('coin')->mayThrow(NotAllowed::class)->toNever(fn () => false)->whenever(fn () => true), 'whenever() must be followed by toEndUp().'],
     'a chain with no rules' => [fn () => expect(Gate::class)->canReceive('coin'), 'This exploration has no rules.'],

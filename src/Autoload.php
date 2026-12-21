@@ -3,7 +3,10 @@
 declare(strict_types=1);
 
 namespace Eznix86\PestStates {
+    use Pest\Plugin;
+
     Expectations::register();
+    Plugin::uses(ReportsUnfinishedChains::class);
 }
 
 namespace {

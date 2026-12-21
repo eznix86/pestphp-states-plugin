@@ -163,6 +163,6 @@ it('fails when every path refuses the call that must happen', function () {
 });
 
 it('needs a limit after atMost()', function () {
-    expect(fn () => expect(Counter::class)->canReceive('increment')->atMost()->toNever(fn () => false))
-        ->toThrow(LogicException::class, 'atMost() must be followed by once(), twice() or times().');
+    expect(unfinishedChain(fn () => expect(Counter::class)->canReceive('increment')->atMost()->toNever(fn () => false)))
+        ->toBe('atMost() must be followed by once(), twice() or times().');
 });

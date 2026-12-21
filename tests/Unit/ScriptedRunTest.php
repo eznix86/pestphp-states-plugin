@@ -34,11 +34,33 @@ it('follows the recorded outcomes of a label in order and repeats the last', fun
         ->and($run->taken())->toBe([2, 0, 0]);
 });
 
-it('falls back to the first request when the recorded schedule no longer fits', function () {
-    $run = new ScriptedRun([], [], [[3]]);
+it('follows a recorded schedule that fits and does not branch', function () {
+    $run = new ScriptedRun([], [], [[2]]);
     $run->beginStep();
 
-    expect($run->choose('schedule', [1, 2]))->toBe(1);
+    expect($run->choose('schedule', [1, 2]))->toBe(2)
+        ->and($run->divergedAt())->toBeNull()
+        ->and($run->branches())->toBe([])
+        ->and($run->reduces())->toBeFalse();
+});
+
+it('takes the first request when the recorded schedule stops fitting, and offers the others as branches', function () {
+    $run = new ScriptedRun([], [], [[2, 3]]);
+    $run->beginStep();
+
+    expect($run->choose('schedule', [1, 2]))->toBe(2)
+        ->and($run->choose('schedule', [1, 2]))->toBe(1)
+        ->and($run->divergedAt())->toBe(2)
+        ->and($run->branches())->toBe([['position' => 1, 'count' => 2]])
+        ->and($run->reduces())->toBeTrue();
+});
+
+it('takes the option it is forced to once the recorded schedule stops fitting', function () {
+    $run = new ScriptedRun([], [], [[3]], forced: [0 => 1]);
+    $run->beginStep();
+
+    expect($run->choose('schedule', [1, 2]))->toBe(2)
+        ->and($run->forced())->toBe([0 => 1]);
 });
 
 it('refuses a recorded call index that is out of range', function () {

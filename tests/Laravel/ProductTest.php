@@ -140,6 +140,24 @@ it('passes the replay of the race once the code locks the row', function () {
     expect($code)->toBe(0);
 });
 
+it('tries every other order once the recorded order stops fitting, and fails on one that oversells', function () {
+    $message = explorationFailure(fn () => replay(Product::factory()->stocked(1))
+        ->mayThrow(OutOfStock::class)
+        ->call('purchase')->concurrently(2)->interleave([3, 3])
+        ->toNever(fn (Product $product) => $product->purchases()->count() > 1));
+
+    expect($message)
+        ->toContain('The recorded order stopped fitting at query 1. This other order breaks the rule.')
+        ->toContain('#2  insert into purchases (product_id) values (1)');
+});
+
+it('passes once the recorded order stops fitting and no other order breaks the rule', function () {
+    replay(Product::factory()->stocked(1))
+        ->mayThrow(OutOfStock::class)
+        ->call('safePurchase')->concurrently(2)->interleave([3, 3])
+        ->toNever(fn (Product $product) => $product->purchases()->count() > 1);
+});
+
 it('leaves the transaction the test opened, and the rows in it, as they were', function () {
     DB::beginTransaction();
     DB::table('accounts')->insert(['balance' => 7]);

@@ -222,7 +222,7 @@ final class Scheduler
 
             $event = $this->run->choose('schedule', $options);
             assert(is_int($event));
-            $this->previous = $this->reduce && $event > 0 ? ['fiber' => $event, 'footprints' => $this->footprints($runnable)] : null;
+            $this->previous = $this->reduce && $this->run->reduces() && $event > 0 ? ['fiber' => $event, 'footprints' => $this->footprints($runnable)] : null;
 
             if ($event < 0) {
                 $this->crash(-$event);
