@@ -1,6 +1,10 @@
 name: Mutation
 
-on: ['push', 'pull_request']
+on:
+  pull_request:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
