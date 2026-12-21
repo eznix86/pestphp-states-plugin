@@ -184,17 +184,19 @@ final class RealConnections
         $quoted = array_map(fn (string $table): string => $grammar->wrapTable($table), $tables);
 
         if ($this->main->getDriverName() === 'pgsql') {
-            $this->main->getPdo()->exec('truncate table '.implode(', ', $quoted).' restart identity');
+            $this->main->getPdo()->exec('truncate table '.implode(', ', $quoted).' restart identity cascade');
 
             return;
         }
 
         $this->main->getPdo()->exec('set foreign_key_checks = 0');
 
-        foreach ($quoted as $table) {
-            $this->main->getPdo()->exec('truncate table '.$table);
+        try {
+            foreach ($quoted as $table) {
+                $this->main->getPdo()->exec('truncate table '.$table);
+            }
+        } finally {
+            $this->main->getPdo()->exec('set foreign_key_checks = 1');
         }
-
-        $this->main->getPdo()->exec('set foreign_key_checks = 1');
     }
 }

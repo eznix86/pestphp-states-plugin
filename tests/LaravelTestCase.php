@@ -121,9 +121,19 @@ abstract class LaravelTestCase extends TestCase
             return;
         }
 
-        $connection->getDriverName() === 'pgsql'
-            ? $connection->unprepared('truncate '.implode(', ', array_map(fn (string $t): string => '"'.$t.'"', $tables)).' restart identity')
-            : array_map(fn (string $t) => $connection->unprepared('truncate table `'.$t.'`'), $tables);
+        if ($connection->getDriverName() === 'pgsql') {
+            $connection->unprepared('truncate '.implode(', ', array_map(fn (string $t): string => '"'.$t.'"', $tables)).' restart identity cascade');
+
+            return;
+        }
+
+        $connection->unprepared('set foreign_key_checks = 0');
+
+        try {
+            array_map(fn (string $t) => $connection->unprepared('truncate table `'.$t.'`'), $tables);
+        } finally {
+            $connection->unprepared('set foreign_key_checks = 1');
+        }
     }
 
     protected function defineDatabaseMigrations(): void

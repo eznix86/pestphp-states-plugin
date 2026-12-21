@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Eznix86\PestStates\Settings;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Account;
+use Eznix86\PestStates\Tests\Fixtures\Laravel\Library;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\OutOfStock;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Product;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Purchase;
@@ -225,4 +226,15 @@ it('empties a table the requests wrote to even when the test does not watch it',
         ->toNever(fn (Product $product) => false);
 
     expect(DB::table('purchases')->count())->toBe(0);
+});
+
+it('starts every path clean when the requests write to tables that reference each other, and to a table another table references', function () {
+    onRealDatabase();
+
+    expect(Library::class)
+        ->canReceive('shelve')->concurrently(2)->once()
+        ->onConnection('testing')
+        ->toNever(fn (Library $library) => false);
+
+    expect(DB::table('authors')->count() + DB::table('books')->count() + DB::table('reviews')->count())->toBe(0);
 });
