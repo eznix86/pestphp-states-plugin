@@ -14,7 +14,7 @@ use LogicException;
 
 final class Stores
 {
-    public static function for(Spec $spec, bool $reduceRaces = true): Store
+    public static function for(Spec $spec): Store
     {
         if (is_object($spec->subject) && $spec->helpers !== []) {
             throw new InvalidArgumentException('shouldReceive() on the subject needs a class, not an instance.');
@@ -25,7 +25,7 @@ final class Stores
         }
 
         if (Laravel::active()) {
-            return new DatabaseStore($reduceRaces);
+            return new DatabaseStore;
         }
 
         $needsLaravel = $spec->watching !== [] || $spec->mayCrash || $spec->connection !== null || $spec->subject instanceof Factory;

@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
+use Eznix86\PestStates\Tests\Fixtures\Laravel\CurrentTenant;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\LateProvider;
+use Eznix86\PestStates\Tests\Fixtures\Laravel\Portal;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Purchase;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Tally;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Visits;
@@ -39,4 +41,14 @@ it('lets every request resolve a service the container loads on first use', func
         ->canReceive('late')->concurrently(2)->once()
         ->watching(Purchase::class)
         ->toEndUp(fn (Visits $visits) => Purchase::query()->where('product_id', 1)->count() === 2);
+});
+
+it('gives every request its own copy of a singleton that was resolved before the exploration', function () {
+    app()->singleton(CurrentTenant::class);
+    app(CurrentTenant::class);
+
+    expect(Portal::class)
+        ->canReceive('enter')->concurrently(2)->once()
+        ->watching(Purchase::class)
+        ->toNever(fn () => Purchase::query()->where('product_id', 7)->exists());
 });

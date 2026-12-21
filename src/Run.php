@@ -37,11 +37,11 @@ class Run
     /**
      * @param  list<int>  $prefix
      */
-    public function __construct(private readonly array $prefix = []) {}
+    public function __construct(private readonly array $prefix = [], private readonly bool $reducible = true) {}
 
     public function reduces(): bool
     {
-        return true;
+        return $this->reducible;
     }
 
     public function exhausted(): bool
@@ -72,6 +72,17 @@ class Run
         $choice = $this->choose($label, $options);
 
         return is_string($choice) ? $choice : throw new LogicException(sprintf('Choice [%s] did not give text.', $label));
+    }
+
+    /**
+     * @param  list<int>  $options
+     * @param  array<int, string>  $kinds
+     */
+    public function schedule(array $options, array $kinds): int
+    {
+        $event = $this->choose('schedule', $options);
+
+        return is_int($event) ? $event : throw new LogicException('Choice [schedule] did not give a request.');
     }
 
     /**

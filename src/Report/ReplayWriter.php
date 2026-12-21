@@ -85,7 +85,7 @@ final class ReplayWriter
                 ? '->call('.implode(', ', [var_export($step->method, true), ...array_map(Export::value(...), $step->arguments)]).')'
                 : '->runJob('.(class_exists($step->job) ? '\\'.$step->job.'::class' : var_export($step->job, true)).($step->position > 0 ? ', '.$step->position : '').')')
                 .($step->times > 1 ? '->concurrently('.$step->times.')' : '')
-                .($step->times > 1 || $step->crashed ? '->interleave(['.implode(', ', $step->schedule).'])' : '')
+                .($step->times > 1 || $spec->mayCrash ? '->interleave(['.implode(', ', $step->schedule).'], ['.implode(', ', array_map(fn (string $kind): string => var_export($kind, true), $step->kinds)).'])' : '')
                 .($step->time === null ? '' : '->at('.var_export($step->time, true).')');
         }
 

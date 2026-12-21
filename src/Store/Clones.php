@@ -10,12 +10,17 @@ final class Clones
 {
     public static function of(object $object): object
     {
-        try {
-            $copy = unserialize(serialize($object));
-        } catch (Throwable) {
-            return clone $object;
-        }
+        $copy = self::value($object);
 
-        return is_object($copy) ? $copy : clone $object;
+        return is_object($copy) && $copy !== $object ? $copy : clone $object;
+    }
+
+    public static function value(mixed $value): mixed
+    {
+        try {
+            return unserialize(serialize($value));
+        } catch (Throwable) {
+            return $value;
+        }
     }
 }

@@ -13,31 +13,21 @@ use Eznix86\PestStates\Database\RealConnections;
 use Eznix86\PestStates\Database\Scheduler;
 use Eznix86\PestStates\Database\SimulatedBackend;
 use Eznix86\PestStates\Database\Tables;
+use Eznix86\PestStates\Database\Writes;
 use Eznix86\PestStates\Laravel;
 use Eznix86\PestStates\Queue\CapturedQueue;
 use Eznix86\PestStates\Queue\JobRunner;
 use Eznix86\PestStates\Result\Step;
 use Eznix86\PestStates\Run;
-use Eznix86\PestStates\Spec\CallSpec;
 use Eznix86\PestStates\Spec\Spec;
 use Eznix86\PestStates\Support\MethodCall;
-use Eznix86\PestStates\Support\Mocks;
-use Illuminate\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Events\TransactionCommitted;
-use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Foundation\Application;
-use Illuminate\Support\Facades\Facade;
-use InvalidArgumentException;
 use LogicException;
-use Mockery\Container as Mockery;
-use Mockery\MockInterface;
-use ReflectionClass;
-use ReflectionProperty;
 use Throwable;
 
 final class DatabaseStore implements Store
@@ -58,52 +48,36 @@ final class DatabaseStore implements Store
 
     private bool $checked = false;
 
-    private ?Mockery $mockery = null;
-
     private Identities $identities;
 
-    private ?CapturedQueue $queue = null;
-
     private ?Clock $clock = null;
-
-    private bool $listening = false;
-
-    private bool $watching = false;
-
-    private ?Model $model = null;
-
-    private ?object $service = null;
 
     private Tables $tables;
 
     private Snapshot $snapshot;
 
-    /**
-     * @var array<array-key, mixed>
-     */
-    private array $instances = [];
-
-    /**
-     * @var array<array-key, mixed>
-     */
-    private array $scoped = [];
-
-    private ?FakeBinder $binder = null;
-
     private bool $started = false;
 
-    private ?Rewind $rewind = null;
+    private readonly Ambient $ambient;
 
-    private readonly Touches $touches;
+    private readonly Subjects $subjects;
 
-    public function __construct(private readonly bool $reduceRaces = true)
+    private readonly QueueWiring $queue;
+
+    private readonly Writes $writes;
+
+    public function __construct()
     {
-        $this->touches = new Touches;
+        $this->ambient = new Ambient;
+        $this->subjects = new Subjects;
+        $this->queue = new QueueWiring;
+        $this->writes = new Writes;
     }
 
     public function start(Spec $spec, Run $run): void
     {
         $this->stop();
+        $this->ambient->save();
 
         $this->spec = $spec;
         $this->run = $run;
@@ -112,6 +86,8 @@ final class DatabaseStore implements Store
 
         if ($this->real instanceof RealConnections) {
             $this->connection = $this->real->main();
+            $this->writes->forget();
+            $this->writes->listen($this->app->make(Dispatcher::class));
 
             try {
                 $this->real->reseed($this->reseeded($spec), ! $this->checked);
@@ -133,33 +109,23 @@ final class DatabaseStore implements Store
         $this->identities = new Identities($this->connection);
         $this->snapshot = new Snapshot($spec->ignoring, $this->identities);
         $this->started = true;
-        $this->mockery = Mocks::container();
-        $this->instances = $this->containerInstances();
+        $this->ambient->capture($this->app);
+        $this->subjects->open($spec, $run, $this->app);
 
-        $binder = $this->binder = new FakeBinder($run);
-        $this->bindFakes($spec, $binder);
-        $this->bindQueue($spec);
-        $this->clock = $spec->times === [] && ! $spec->queue ? null : new Clock;
-        $this->share($spec);
-        $this->scoped = $this->containerInstances();
-        $this->rewind = new Rewind((new SharedState($this->scoped))->tracked());
-        $subject = $spec->subject;
-
-        if ($subject instanceof Factory) {
-            $this->model = $this->create($subject);
-        } elseif (is_object($subject)) {
-            $this->service = Clones::of($subject);
-        } else {
-            $this->service = $this->build($spec, $binder);
+        if ($spec->queue) {
+            $this->queue->bind($this->app, $this->connection);
         }
 
-        $this->tables = Tables::of($this->connection, $this->model, $spec->watching, $spec->ignoring, $this->identities);
+        $this->clock = $spec->times === [] && ! $spec->queue ? null : new Clock;
+        $this->ambient->wire($spec);
+        $this->subjects->create();
+        $this->tables = Tables::of($this->connection, $this->subjects->model(), $spec->watching, $spec->ignoring, $this->identities);
     }
 
     public function call(Step $step): void
     {
         $this->clock?->apply($step);
-        $scope = new Scope($this->app, $this->scoped, new SharedState($this->scoped, $this->touches));
+        $scope = $this->ambient->scope();
         $requests = array_map(fn (int $id): Closure => $this->request($step, $scope, $id), range(1, $step->times));
 
         if ($step->times === 1 && ! $this->spec->mayCrash) {
@@ -169,8 +135,8 @@ final class DatabaseStore implements Store
         }
 
         $backend = $this->real instanceof RealConnections ? new RealBackend($this->real) : new SimulatedBackend($this->connection);
-        $failures = (new Scheduler($this->connection, $this->run, $step, $this->spec->mayCrash, $backend, $scope, $this->reduceRaces && ! $this->spec->queue))->run($requests);
-        $this->queue?->dropDeferred();
+        $failures = (new Scheduler($this->connection, $this->run, $step, $this->spec->mayCrash, $backend, $scope))->run($requests);
+        $this->queue->queue()?->dropDeferred();
 
         foreach ($failures as $failure) {
             if (! $this->spec->isRefusal($failure)) {
@@ -185,35 +151,38 @@ final class DatabaseStore implements Store
 
     public function subject(): object
     {
-        return $this->model instanceof Model ? $this->fresh($this->model) : $this->service();
+        return $this->subjects->subject();
     }
 
     public function copy(): object
     {
-        return $this->model instanceof Model ? $this->fresh($this->model) : Clones::of($this->service());
+        return $this->subjects->copy();
     }
 
     public function jobs(): array
     {
-        return $this->queue?->pending() ?? [];
+        return $this->queue->queue()?->pending() ?? [];
     }
 
     public function fingerprint(): string
     {
+        $queue = $this->queue->queue();
         $tables = $this->tables->fingerprint();
-        $subject = $this->model instanceof Model ? '' : $this->snapshot->fingerprint($this->service());
-        $queue = $this->queue instanceof CapturedQueue ? $this->snapshot->fingerprint((object) ['jobs' => $this->queue->jobs()]) : '';
+        $subject = $this->subjects->model() instanceof Model ? '' : $this->snapshot->fingerprint($this->subjects->service());
+        $jobs = $queue instanceof CapturedQueue ? $this->snapshot->fingerprint((object) ['jobs' => $queue->jobs()]) : '';
 
-        return md5($tables.$subject.$queue.($this->clock?->fingerprint() ?? ''));
+        return md5($tables.$subject.$jobs.($this->clock?->fingerprint() ?? '').$this->ambient->fingerprint());
     }
 
     public function snapshot(): array
     {
-        $own = $this->model instanceof Model ? array_map($this->snapshot->short(...), $this->tables->attributes($this->fresh($this->model))) : $this->snapshot->display($this->service());
+        $model = $this->subjects->model();
+        $queue = $this->queue->queue();
+        $own = $model instanceof Model ? array_map($this->snapshot->short(...), $this->tables->attributes($this->subjects->fresh($model))) : $this->snapshot->display($this->subjects->service());
 
-        $queue = $this->queue instanceof CapturedQueue ? ['queue' => '['.implode(', ', array_map(fn (array $job): string => preg_replace('/^job /', '', $job['label']) ?? $job['label'], $this->queue->pending())).']'] : [];
+        $jobs = $queue instanceof CapturedQueue ? ['queue' => '['.implode(', ', array_map(fn (array $job): string => preg_replace('/^job /', '', $job['label']) ?? $job['label'], $queue->pending())).']'] : [];
 
-        return $own + $queue + $this->tables->cells($this->snapshot, $this->model?->getTable());
+        return $own + $jobs + $this->tables->cells($this->snapshot, $model?->getTable());
     }
 
     public function stop(): void
@@ -223,33 +192,18 @@ final class DatabaseStore implements Store
             $this->finishDatabase();
         }
 
-        if ($this->instances !== []) {
-            (new ReflectionProperty(Container::class, 'instances'))->setValue($this->app, $this->instances);
-            $this->instances = [];
-        }
-
-        if ($this->queue instanceof CapturedQueue) {
-            $this->queue = null;
-            Facade::clearResolvedInstance('queue');
-        }
-
-        $this->rewind?->restore();
-        $this->rewind = null;
+        $this->queue->release();
         $this->clock?->restore();
         $this->clock = null;
-        $this->model = null;
-        $this->service = null;
-        $this->binder = null;
-        $this->scoped = [];
-        $this->mockery?->mockery_close();
-        $this->mockery = null;
+        $this->subjects->close();
+        $this->ambient->restore();
     }
 
     private function finishDatabase(): void
     {
         if ($this->real instanceof RealConnections) {
             try {
-                $this->real->reseed($this->reseeded($this->spec));
+                $this->real->reseed(array_values(array_unique([...$this->reseeded($this->spec), ...$this->writes->tables()])));
             } finally {
                 $this->real->release();
                 $this->real = null;
@@ -272,62 +226,10 @@ final class DatabaseStore implements Store
         return Tables::of($this->connection, $model === null ? null : new $model, $spec->watching, $spec->ignoring, new Identities($this->connection))->names;
     }
 
-    private function bindQueue(Spec $spec): void
-    {
-        if (! $spec->queue) {
-            return;
-        }
-
-        $this->queue = new CapturedQueue(fn (): int => $this->connection->transactionLevel(), $this->connection->transactionLevel());
-        $this->app->instance('queue', $this->queue);
-        $this->listenForCommits();
-        Facade::clearResolvedInstance('queue');
-    }
-
-    private function share(Spec $spec): void
-    {
-        if (! array_any($spec->calls, fn (CallSpec $call): bool => $call->concurrent > 1)) {
-            return;
-        }
-
-        $this->app->loadDeferredProviders();
-
-        foreach (['cache', 'session'] as $abstract) {
-            if ($this->app->bound($abstract)) {
-                $this->app->make($abstract);
-            }
-        }
-
-        if (! $this->watching) {
-            $this->watching = true;
-            $this->app->make(Dispatcher::class)->listen('Illuminate\\Cache\\Events\\*', fn (): int => $this->touches->count++);
-        }
-    }
-
-    private function listenForCommits(): void
-    {
-        if ($this->listening) {
-            return;
-        }
-
-        $this->listening = true;
-        $events = $this->app->make(Dispatcher::class);
-        $events->listen(TransactionCommitted::class, function (TransactionCommitted $event): void {
-            if ($event->connection === $this->connection) {
-                $this->queue?->committed($this->connection->transactionLevel());
-            }
-        });
-        $events->listen(TransactionRolledBack::class, function (TransactionRolledBack $event): void {
-            if ($event->connection === $this->connection) {
-                $this->queue?->rolledBack($this->connection->transactionLevel());
-            }
-        });
-    }
-
     private function request(Step $step, Scope $scope, int $id): Closure
     {
         if ($step->job !== null) {
-            $queue = $this->queue ?? throw new LogicException('withQueue() is not on, so there is no job to run.');
+            $queue = $this->queue->queue() ?? throw new LogicException('withQueue() is not on, so there is no job to run.');
             $entry = $queue->take($step->job, $step->position);
             $this->clock?->advance($entry->due, $step);
             $runner = new JobRunner($this->app, $queue);
@@ -337,49 +239,9 @@ final class DatabaseStore implements Store
             };
         }
 
-        $target = $this->targetOf($step, $scope, $id);
+        $target = $this->subjects->target($step, $scope, $id);
 
         return fn (): mixed => MethodCall::invoke($target, $step->method, $step->arguments);
-    }
-
-    private function targetOf(Step $step, Scope $scope, int $id): object
-    {
-        if ($this->model instanceof Model) {
-            return $this->fresh($this->model);
-        }
-
-        return $step->times === 1 ? $this->service() : $scope->within($id, fn (): object => $this->rebuilt());
-    }
-
-    private function rebuilt(): object
-    {
-        $subject = $this->spec->subject;
-
-        if (is_object($subject)) {
-            return Clones::of($subject);
-        }
-
-        return $this->build($this->spec, $this->binder ?? throw new LogicException('The store was not started.'));
-    }
-
-    private function service(): object
-    {
-        return $this->service ?? throw new InvalidArgumentException('The store was not started.');
-    }
-
-    private function fresh(Model $model): Model
-    {
-        return $model->fresh() ?? $model;
-    }
-
-    /**
-     * @param  Factory<Model>  $factory
-     */
-    private function create(Factory $factory): Model
-    {
-        $model = $factory->create();
-
-        return $model instanceof Model ? $model : throw new LogicException('The factory must create one model. Remove count() from it.');
     }
 
     private function connectionFor(Spec $spec): Connection
@@ -388,81 +250,5 @@ final class DatabaseStore implements Store
         $name = $model === null ? null : (new $model)->getConnectionName();
 
         return $this->app->make(DatabaseManager::class)->connection($name);
-    }
-
-    private function bindFakes(Spec $spec, FakeBinder $binder): void
-    {
-        foreach ($spec->fakes as $fake) {
-            $mock = $this->mockery?->mock($fake->class);
-            assert($mock instanceof MockInterface);
-            $binder->bind($mock, $fake->class, $fake->methods);
-            $this->app->instance($fake->class, $mock);
-        }
-    }
-
-    /**
-     * @return array<array-key, mixed>
-     */
-    private function containerInstances(): array
-    {
-        $instances = (new ReflectionProperty(Container::class, 'instances'))->getValue($this->app);
-
-        return is_array($instances) ? $instances : [];
-    }
-
-    private function resolve(string $type): ?object
-    {
-        if (! $this->app->bound($type) && (! class_exists($type) || ! (new ReflectionClass($type))->isInstantiable())) {
-            return null;
-        }
-
-        $service = $this->app->make($type);
-
-        return is_object($service) ? $service : null;
-    }
-
-    private function build(Spec $spec, FakeBinder $binder): object
-    {
-        $class = $spec->subject;
-        assert(is_string($class));
-
-        if (! class_exists($class)) {
-            throw new InvalidArgumentException(sprintf('Class [%s] does not exist.', $class));
-        }
-
-        if ($spec->helpers === []) {
-            return $this->app->make($class, $this->named($class, $spec->constructorArgs));
-        }
-
-        $autowire = new Autowire($this->resolve(...));
-        $mock = $this->mockery?->mock($class, $autowire->arguments($class, $spec->constructorArgs));
-        assert($mock instanceof MockInterface);
-        $mock->makePartial()->shouldAllowMockingProtectedMethods();
-        $binder->bind($mock, $class, $spec->helpers);
-
-        return $mock;
-    }
-
-    /**
-     * @param  class-string  $class
-     * @param  array<int|string, mixed>  $given
-     * @return array<string, mixed>
-     */
-    private function named(string $class, array $given): array
-    {
-        $parameters = (new ReflectionClass($class))->getConstructor()?->getParameters() ?? [];
-        $named = [];
-
-        foreach ($given as $key => $value) {
-            $name = is_int($key) ? ($parameters[$key] ?? null)?->getName() : $key;
-
-            if ($name === null) {
-                throw new InvalidArgumentException(sprintf('[%s] has no constructor parameter at position %d.', $class, $key));
-            }
-
-            $named[$name] = $value;
-        }
-
-        return $named;
     }
 }

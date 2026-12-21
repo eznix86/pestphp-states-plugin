@@ -3,17 +3,19 @@
 declare(strict_types=1);
 
 use Eznix86\PestStates\Store\SharedState;
+use Eznix86\PestStates\Store\Statics;
 use Eznix86\PestStates\Tests\Fixtures\Counter;
 use Eznix86\PestStates\Tests\Fixtures\Latecomer;
 use Eznix86\PestStates\Tests\Fixtures\Registry;
 use Eznix86\PestStates\Tests\Fixtures\Shelf;
 use Illuminate\Support\Str;
 
+beforeEach(function () {
+    $this->statics = Statics::save();
+});
+
 afterEach(function () {
-    Registry::$count = 0;
-    Registry::$total = 0;
-    Shelf::$count = 0;
-    Registry::$entries = [];
+    $this->statics->restore();
 });
 
 it('stays the same while nothing changes', function () {

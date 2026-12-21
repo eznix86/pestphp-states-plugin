@@ -15,6 +15,11 @@ final class Rows
      */
     private array $keys = [];
 
+    /**
+     * @var array<string, string>
+     */
+    private array $reasons = [];
+
     public function __construct(private readonly Connection $connection) {}
 
     /**
@@ -25,9 +30,11 @@ final class Rows
         return $this->keys($table);
     }
 
-    public function tracked(string $table): bool
+    public function untrackable(string $table): ?string
     {
-        return $this->keys($table) !== [];
+        $reason = $this->reasons[$table] ??= $this->reason($table);
+
+        return $reason === '' ? null : $reason;
     }
 
     /**
@@ -45,12 +52,6 @@ final class Rows
 
             foreach (is_array($fetched) ? $fetched : [] as $column => $value) {
                 $row[(string) $column] = $value;
-            }
-
-            if (array_any($row, fn (mixed $value): bool => is_resource($value))) {
-                $this->keys[$table] = [];
-
-                return [];
             }
 
             $rows[(string) json_encode(array_map(fn (string $key): mixed => $row[$key] ?? null, $keys))] = $row;
@@ -122,6 +123,27 @@ final class Rows
     private function wrap(string $table): string
     {
         return $this->connection->getQueryGrammar()->wrap($table);
+    }
+
+    private function reason(string $table): string
+    {
+        if ($this->keys($table) === []) {
+            return 'has no primary key';
+        }
+
+        return array_any($this->types($table), fn (string $type): bool => preg_match('/blob|bytea|binary/i', $type) === 1) ? 'has a binary column' : '';
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function types(string $table): array
+    {
+        try {
+            return array_map(fn (array $column): string => $column['type_name'], $this->connection->getSchemaBuilder()->getColumns($table));
+        } catch (Throwable) {
+            return [];
+        }
     }
 
     /**

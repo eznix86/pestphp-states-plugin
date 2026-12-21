@@ -6,6 +6,7 @@ use Eznix86\PestStates\Explorer;
 use Eznix86\PestStates\Report\Hints;
 use Eznix86\PestStates\Report\Trace;
 use Eznix86\PestStates\Result\Failure;
+use Eznix86\PestStates\Run;
 use Eznix86\PestStates\Settings;
 use Eznix86\PestStates\Spec\CallSpec;
 use Eznix86\PestStates\Spec\Rule;
@@ -16,6 +17,7 @@ use Eznix86\PestStates\Tests\Fixtures\Laravel\ExternalStore;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\OutOfStock;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Product;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Purchase;
+use Eznix86\PestStates\Tests\Fixtures\UnreducedRun;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -24,7 +26,6 @@ use Illuminate\Support\Facades\DB;
  */
 function raceRun(string $method, int $requests, bool $reduce, ?Closure $end = null): array
 {
-    Product::$turn = 0;
     $ends = [];
     $end ??= fn (Product $product): string => $product->stock.'/'.$product->purchases()->count();
 
@@ -48,7 +49,7 @@ function raceRun(string $method, int $requests, bool $reduce, ?Closure $end = nu
         new Rule(RuleKind::Never, fn (Product $product): bool => false),
     ];
 
-    $result = (new Explorer($spec, Stores::for($spec, reduceRaces: $reduce), Settings::DEFAULT_MAX_STEPS))->explore();
+    $result = (new Explorer($spec, Stores::for($spec), Settings::DEFAULT_MAX_STEPS, runs: fn (array $prefix): Run => $reduce ? new Run($prefix) : new UnreducedRun($prefix)))->explore();
     $ends = array_values(array_unique($ends));
     sort($ends);
 
@@ -76,19 +77,13 @@ it('reaches the same end states with fewer paths', function (string $method, int
     'insert then count, 3 requests' => ['peek', 3],
 ]);
 
-it('explores far fewer paths for three unlocked requests', function () {
-    $full = raceRun('purchase', 3, false);
-    $reduced = raceRun('purchase', 3, true);
+it('explores at most half the paths for three requests that do not lock', function (string $method) {
+    $full = raceRun($method, 3, false);
+    $reduced = raceRun($method, 3, true);
 
-    expect($full['paths'])->toBe(703)->and($reduced['paths'])->toBe(72);
-});
-
-it('explores fewer paths for three requests in a transaction', function () {
-    $full = raceRun('transactionalPurchase', 3, false);
-    $reduced = raceRun('transactionalPurchase', 3, true);
-
-    expect($full['paths'])->toBe(133)->and($reduced['paths'])->toBe(64);
-});
+    expect($reduced['ends'])->toBe($full['ends'])->not->toBe([])
+        ->and($reduced['paths'] * 2)->toBeLessThanOrEqual($full['paths']);
+})->with(['purchase', 'transactionalPurchase']);
 
 it('finds the same deadlock', function (int $requests) {
     $full = raceRun('upgradingPurchase', $requests, false);

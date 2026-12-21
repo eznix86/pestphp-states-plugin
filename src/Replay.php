@@ -6,12 +6,12 @@ namespace Eznix86\PestStates;
 
 use Closure;
 use Eznix86\PestStates\Report\Trace;
+use Eznix86\PestStates\Result\Attempt;
 use Eznix86\PestStates\Result\Failure;
 use Eznix86\PestStates\Result\FailureKind;
 use Eznix86\PestStates\Result\Outcome;
 use Eznix86\PestStates\Result\Result;
 use Eznix86\PestStates\Result\Status;
-use Eznix86\PestStates\Result\Step;
 use Eznix86\PestStates\Spec\CallSpec;
 use Eznix86\PestStates\Spec\FakeMethod;
 use Eznix86\PestStates\Spec\FakeSpec;
@@ -31,12 +31,12 @@ final class Replay
     private readonly Spec $spec;
 
     /**
-     * @var list<array{method: string, arguments: list<mixed>, times: int, schedule: list<int>, job: string|null, position: int, time: string|null}>
+     * @var list<array{method: string, arguments: list<mixed>, times: int, schedule: list<int>, kinds: list<string>, job: string|null, position: int, time: string|null}>
      */
     private array $script = [];
 
     /**
-     * @var list<array{method: string, arguments: list<mixed>, times: int, schedule: list<int>, job: string|null, position: int, time: string|null}>
+     * @var list<array{method: string, arguments: list<mixed>, times: int, schedule: list<int>, kinds: list<string>, job: string|null, position: int, time: string|null}>
      */
     private array $probes = [];
 
@@ -127,11 +127,16 @@ final class Replay
     }
 
     /**
-     * @param  list<int>  $events  the request that runs each query, negative when it crashes first
+     * @param  list<int>  $events
+     * @param  list<string>  $kinds
      */
-    public function interleave(array $events): self
+    public function interleave(array $events, array $kinds = []): self
     {
-        $this->script[array_key_last($this->script) ?? throw new LogicException('interleave() must come right after call().')]['schedule'] = $events;
+        $last = array_key_last($this->script) ?? throw new LogicException('interleave() must come right after call().');
+        $call = $this->script[$last];
+        $call['schedule'] = $events;
+        $call['kinds'] = $kinds;
+        $this->script[$last] = $call;
         $this->spec->mayCrash = $this->spec->mayCrash || $events !== [] && min($events) < 0;
 
         return $this;
@@ -145,7 +150,7 @@ final class Replay
     }
 
     /**
-     * @param  list<array{0: string, 1: list<mixed>}>  $candidates  every call the explorer found refused, as [method, arguments]
+     * @param  list<array{0: string, 1: list<mixed>}>  $candidates
      */
     public function toNeverStall(array $candidates = [], ?Closure $unless = null): self
     {
@@ -181,13 +186,13 @@ final class Replay
             $this->spec->calls[] = $callSpec;
         }
 
-        $path = $this->execute(count($this->script), $scripted);
+        $attempt = $this->follow(count($this->script), $scripted);
 
-        if ($path instanceof Failure) {
-            $this->fail($path);
+        if ($attempt->failure instanceof Failure) {
+            $this->fail($attempt->failure, $attempt->drift);
         }
 
-        Assert::assertNull($path);
+        Assert::assertNull($attempt->failure);
 
         if (! $this->spec->hasRule(RuleKind::Stall) || $this->probes === []) {
             return;
@@ -200,22 +205,15 @@ final class Replay
         }
 
         foreach (array_keys($this->probes) as $probe) {
-            $outcome = $this->execute(count($this->script) + 1, [...$scripted, $keys[count($this->script) + $probe]], probe: true);
+            $outcome = $this->play(count($this->script) + 1, $this->scripted([...$scripted, $keys[count($this->script) + $probe]]));
 
-            if ($outcome !== Status::Refused) {
+            if ($outcome->status !== Status::Refused) {
                 return;
             }
         }
 
-        $this->fail(new Failure(FailureKind::Stalled, $this->lastSteps, new Rule(RuleKind::Stall), stalledCalls: $this->probes));
+        $this->fail(new Failure(FailureKind::Stalled, $attempt->steps, new Rule(RuleKind::Stall), stalledCalls: $this->probes));
     }
-
-    /**
-     * @var list<Step>
-     */
-    private array $lastSteps = [];
-
-    private ?string $drift = null;
 
     /**
      * @param  list<int|array{class: string, position: int}>  $scripted
@@ -244,22 +242,26 @@ final class Replay
     /**
      * @param  list<int|array{class: string, position: int}>  $script
      */
-    private function execute(int $maxSteps, array $script, bool $probe = false): Failure|Status|null
+    private function follow(int $maxSteps, array $script): Attempt
     {
         $run = $this->scripted($script);
         $outcome = $this->play($maxSteps, $run);
 
-        $this->lastSteps = $probe ? $this->lastSteps : $outcome->steps;
-
-        if ($probe) {
-            return $outcome->status;
-        }
-
         if ($outcome->status === Status::Refused) {
-            return new Failure(FailureKind::Refused, $outcome->steps);
+            return new Attempt(new Failure(FailureKind::Refused, $outcome->steps), $outcome->steps);
         }
 
-        return $outcome->failure ?? $this->remainingOrders($maxSteps, $script, $run);
+        if ($outcome->failure instanceof Failure) {
+            return new Attempt($outcome->failure, $outcome->steps);
+        }
+
+        $other = (new OtherOrders(
+            $maxSteps,
+            fn (array $forced): ScriptedRun => $this->scripted($script, $forced),
+            fn (ScriptedRun $other): Outcome => $this->play($maxSteps, $other),
+        ))->search($run);
+
+        return $other ?? new Attempt(null, $outcome->steps);
     }
 
     private function play(int $maxSteps, ScriptedRun $run): Outcome
@@ -275,55 +277,6 @@ final class Replay
 
     /**
      * @param  list<int|array{class: string, position: int}>  $script
-     */
-    private function remainingOrders(int $maxSteps, array $script, ScriptedRun $recorded): ?Failure
-    {
-        $guard = new SizeGuard;
-        $pending = $this->alternatives($recorded);
-        $tried = 0;
-
-        while (($forced = array_pop($pending)) !== null) {
-            $guard->check(++$tried, $maxSteps);
-            $run = $this->scripted($script, $forced);
-            $outcome = $this->play($maxSteps, $run);
-
-            if ($outcome->failure instanceof Failure) {
-                $this->lastSteps = $outcome->steps;
-                $this->drift = sprintf('The recorded order stopped fitting at query %d. This other order breaks the rule.', $recorded->divergedAt());
-
-                return $outcome->failure;
-            }
-
-            array_push($pending, ...$this->alternatives($run));
-        }
-
-        return null;
-    }
-
-    /**
-     * @return list<array<int, int>>
-     */
-    private function alternatives(ScriptedRun $run): array
-    {
-        $forced = $run->forced();
-        $from = $forced === [] ? -1 : max(array_keys($forced));
-        $alternatives = [];
-
-        foreach ($run->branches() as $branch) {
-            if ($branch['position'] <= $from) {
-                continue;
-            }
-
-            for ($index = 1; $index < $branch['count']; $index++) {
-                $alternatives[] = $forced + [$branch['position'] => $index];
-            }
-        }
-
-        return $alternatives;
-    }
-
-    /**
-     * @param  list<int|array{class: string, position: int}>  $script
      * @param  array<int, int>  $forced
      */
     private function scripted(array $script, array $forced = []): ScriptedRun
@@ -334,11 +287,13 @@ final class Replay
             array_map(fn (array $call): array => $call['schedule'], $this->script),
             array_map(fn (array $call): ?string => $call['time'], $this->script),
             $forced,
+            array_map(fn (array $call): array => $call['kinds'], $this->script),
+            ! $this->spec->queue,
         );
     }
 
     /**
-     * @return array{method: string, arguments: list<mixed>, times: int, schedule: list<int>, job: string|null, position: int, time: string|null}
+     * @return array{method: string, arguments: list<mixed>, times: int, schedule: list<int>, kinds: list<string>, job: string|null, position: int, time: string|null}
      */
     private function jobEntry(mixed $class, mixed $position): array
     {
@@ -351,15 +306,15 @@ final class Replay
 
     /**
      * @param  list<mixed>  $arguments
-     * @return array{method: string, arguments: list<mixed>, times: int, schedule: list<int>, job: string|null, position: int, time: string|null}
+     * @return array{method: string, arguments: list<mixed>, times: int, schedule: list<int>, kinds: list<string>, job: string|null, position: int, time: string|null}
      */
     private function entry(string $method, array $arguments): array
     {
-        return ['method' => $method, 'arguments' => $arguments, 'times' => 1, 'schedule' => [], 'job' => null, 'position' => 0, 'time' => null];
+        return ['method' => $method, 'arguments' => $arguments, 'times' => 1, 'schedule' => [], 'kinds' => [], 'job' => null, 'position' => 0, 'time' => null];
     }
 
     /**
-     * @param  list<array{method: string, arguments: list<mixed>, times: int, schedule: list<int>, job: string|null, position: int, time: string|null}>  $entries
+     * @param  list<array{method: string, arguments: list<mixed>, times: int, schedule: list<int>, kinds: list<string>, job: string|null, position: int, time: string|null}>  $entries
      * @return list<int|array{class: string, position: int}>
      */
     private function keys(array $entries): array
@@ -374,13 +329,13 @@ final class Replay
         return $keys;
     }
 
-    private function fail(Failure $failure): never
+    private function fail(Failure $failure, ?string $drift = null): never
     {
         if ($failure->kind === FailureKind::Unexpected && $failure->exception instanceof \Throwable) {
             throw $failure->exception;
         }
 
-        throw new ExpectationFailedException(Trace::render($this->spec, new Result($failure, 1, count($failure->steps), 0.0), $this->drift, null));
+        throw new ExpectationFailedException(Trace::render($this->spec, new Result($failure, 1, count($failure->steps), 0.0), $drift, null));
     }
 
     /**

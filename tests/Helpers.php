@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use Eznix86\PestStates\Stats;
 use Eznix86\PestStates\Support\Entry;
-use Eznix86\PestStates\UnfinishedChains;
 use PHPUnit\Framework\ExpectationFailedException;
 
 function explorationFailure(Closure $exploration): string
@@ -22,7 +21,13 @@ function unfinishedChain(Closure $chain): ?string
 {
     $chain();
 
-    return UnfinishedChains::take()?->getMessage();
+    try {
+        test()->failOnUnfinishedChain();
+    } catch (LogicException $e) {
+        return $e->getMessage();
+    }
+
+    return null;
 }
 
 function lastExploration(): Entry

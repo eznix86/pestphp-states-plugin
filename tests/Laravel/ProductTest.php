@@ -151,6 +151,22 @@ it('tries every other order once the recorded order stops fitting, and fails on 
         ->toContain('#2  insert into purchases (product_id) values (1)');
 });
 
+it('counts the recorded order as no longer fitting when a request now runs other queries, and fails on another order that oversells', function () {
+    $message = explorationFailure(fn () => replay(Product::factory()->stocked(1))
+        ->mayThrow(OutOfStock::class)
+        ->call('purchase')->concurrently(2)->interleave([1, 1, 1, 2, 2, 2], ['update products', 'update products', 'update products', 'update products', 'update products', 'update products'])
+        ->toNever(fn (Product $product) => $product->purchases()->count() > 1));
+
+    expect($message)->toContain('The recorded order stopped fitting at query 1. This other order breaks the rule.');
+});
+
+it('keeps following a recorded order that has no kinds by the request alone', function () {
+    replay(Product::factory()->stocked(1))
+        ->mayThrow(OutOfStock::class)
+        ->call('purchase')->concurrently(2)->interleave([1, 1, 1, 2, 2, 2])
+        ->toNever(fn (Product $product) => $product->purchases()->count() > 1);
+});
+
 it('passes once the recorded order stops fitting and no other order breaks the rule', function () {
     replay(Product::factory()->stocked(1))
         ->mayThrow(OutOfStock::class)

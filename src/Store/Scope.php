@@ -37,7 +37,7 @@ final class Scope implements Isolation
     private ?int $current = null;
 
     /**
-     * @param  array<array-key, mixed>  $instances  the singletons a request starts with
+     * @param  array<array-key, mixed>  $instances
      */
     public function __construct(
         private readonly Container $app,
@@ -53,7 +53,7 @@ final class Scope implements Isolation
     {
         $this->save();
         $this->current = $id;
-        $this->install($this->requests[$id] ?? $this->base);
+        $this->install($this->requests[$id] ?? $this->fresh());
     }
 
     public function leave(): void
@@ -83,6 +83,19 @@ final class Scope implements Isolation
         } finally {
             $this->leave();
         }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function fresh(): array
+    {
+        $instances = array_map(
+            fn (mixed $instance): mixed => is_object($instance) && Statics::owned($instance) ? Clones::of($instance) : $instance,
+            $this->base['instances'],
+        );
+
+        return ['instances' => $instances] + $this->base;
     }
 
     private function save(): void

@@ -39,12 +39,16 @@ final class Explorer
      */
     private array $seen = [];
 
+    /**
+     * @param  (Closure(list<int>): Run)|null  $runs
+     */
     public function __construct(
         private readonly Spec $spec,
         private readonly Store $store,
         private readonly int $maxSteps,
         private readonly SizeGuard $guard = new SizeGuard,
         private readonly ?Walks $walks = null,
+        private readonly ?Closure $runs = null,
     ) {
         $this->options = Option::allOf($spec);
         $this->rules = new RuleChecker($spec, $store);
@@ -148,6 +152,14 @@ final class Explorer
         }
     }
 
+    /**
+     * @param  list<int>  $prefix
+     */
+    private function run(array $prefix): Run
+    {
+        return $this->runs instanceof Closure ? ($this->runs)($prefix) : new Run($prefix, ! $this->spec->queue);
+    }
+
     private function walk(float $started, Walks $walks): Result
     {
         $random = $walks->randomizer();
@@ -190,7 +202,7 @@ final class Explorer
         while (! $queue->isEmpty()) {
             /** @var Item $item */
             $item = $queue->extract();
-            $run = new Run($item->prefix);
+            $run = $this->run($item->prefix);
             $outcome = $this->replay($run);
             $this->coverage->absorb($run);
             $paths += $outcome->status === Status::Pruned ? 0 : 1;
@@ -282,7 +294,7 @@ final class Explorer
 
     private function stalled(Node $node): ?Failure
     {
-        $outcome = $this->replay(new Run($node->taken), function (Store $store, array $steps, array $triggered, array $counts) use ($node): ?Failure {
+        $outcome = $this->replay($this->run($node->taken), function (Store $store, array $steps, array $triggered, array $counts) use ($node): ?Failure {
             if ($this->need($counts) > 0) {
                 return null;
             }

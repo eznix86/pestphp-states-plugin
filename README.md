@@ -193,7 +193,9 @@ Lock the row with ->lockForUpdate() inside DB::transaction().
 
 A request sees its own writes and the rows other requests committed. It does not see rows another request wrote and has not committed (read committed). Queries of different requests that touch different tables or different rows by id are tried in one order only, so races stay cheap.
 
-As in production, each request gets its own copy of the subject and its own container singletons. Only the database and the fakes are shared. Static properties are shared too: a request that changes one is tried in every order against the others.
+As in production, each request gets its own copy of the subject and its own container singletons. Only the database and the fakes are shared. Static properties are shared too: a request that changes one is tried in every order against the others. Every path starts from the statics of your classes as they were before the exploration, and they are put back when it ends.
+
+When several requests run at once, the simulator needs a primary key on every table they write to, and no binary column. Otherwise it stops and names the table: use `onConnection()` for such a table.
 
 By default, the requests share one connection and the locks are simulated. This works on SQLite, MySQL, MariaDB and PostgreSQL. To let the database itself handle isolation and locks, give each request its own connection:
 
@@ -201,7 +203,7 @@ By default, the requests share one connection and the locks are simulated. This 
 ->onConnection('mysql')   // MySQL, MariaDB or PostgreSQL
 ```
 
-With `onConnection()`, the explorer empties the watched tables before each path. It refuses to run if they already hold data, so use a test database.
+With `onConnection()`, the explorer empties the watched tables, and every table the requests wrote to, after each path. It refuses to run if the watched tables already hold data, so use a test database.
 
 ## Crashes
 

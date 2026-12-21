@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use Eznix86\PestStates\Store\Rewind;
 use Eznix86\PestStates\Tests\Fixtures\Counter;
+use Eznix86\PestStates\Tests\Fixtures\Roster;
+use Illuminate\Support\Collection;
 
 it('puts the state of an object back as it was when the rewind was made', function () {
     $counter = new Counter;
@@ -51,4 +53,41 @@ it('leaves a readonly property alone', function () {
     (new Rewind([$object]))->restore();
 
     expect($object->fixed)->toBe(5);
+});
+
+it('puts back a collection that was pushed to, not only the property that holds it', function () {
+    $roster = new Roster;
+    $roster->add('ann');
+    $rewind = new Rewind([$roster]);
+
+    $roster->add('bob');
+    $rewind->restore();
+
+    expect($roster->count())->toBe(1);
+});
+
+it('keeps a service that a singleton of your code holds, and does not copy it', function () {
+    $holder = new class
+    {
+        public ArrayObject $list;
+    };
+    $holder->list = new ArrayObject([1]);
+    $list = $holder->list;
+    $rewind = new Rewind([$holder]);
+
+    $list->append(2);
+    $rewind->restore();
+
+    expect($holder->list)->toBe($list)->and($list->getArrayCopy())->toBe([1, 2]);
+});
+
+it('puts back the properties of an object of a vendor package without copying what they hold', function () {
+    $item = new stdClass;
+    $collection = new Collection([$item]);
+    $rewind = new Rewind([$collection]);
+
+    $collection->push('another');
+    $rewind->restore();
+
+    expect($collection->all())->toHaveCount(1)->and($collection->all()[0])->toBe($item);
 });

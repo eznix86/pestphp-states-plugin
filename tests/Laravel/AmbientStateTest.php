@@ -2,76 +2,105 @@
 
 declare(strict_types=1);
 
-use Eznix86\PestStates\Store\Rewind;
+use Eznix86\PestStates\Run;
+use Eznix86\PestStates\Spec\CallSpec;
+use Eznix86\PestStates\Spec\Spec;
+use Eznix86\PestStates\Store\DatabaseStore;
 use Eznix86\PestStates\Store\SharedState;
-use Eznix86\PestStates\Store\Touches;
+use Eznix86\PestStates\Tests\Fixtures\Counter;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
 
-function ambient(?Touches $touches = null): SharedState
+function startedStore(): DatabaseStore
 {
     config(['session.driver' => 'array', 'cache.default' => 'array']);
 
-    return new SharedState(['cache' => app('cache'), 'session' => app('session')], $touches ?? new Touches);
+    $spec = new Spec(Counter::class);
+    $spec->calls = [new CallSpec('increment')];
+    $store = new DatabaseStore;
+    $store->start($spec, new Run);
+
+    return $store;
 }
 
+beforeEach(function () {
+    $this->store = null;
+});
+
+afterEach(function () {
+    $this->store?->stop();
+});
+
 it('sees a value put in the array cache, and not a read', function () {
-    $state = ambient();
+    $this->store = startedStore();
     Cache::put('known', 1);
-    $before = $state->fingerprint();
+    $before = $this->store->fingerprint();
 
     Cache::get('known');
     Cache::has('absent');
-    $afterReads = $state->fingerprint();
+    $afterReads = $this->store->fingerprint();
     Cache::put('known', 2);
 
-    expect($afterReads)->toBe($before)->and($state->fingerprint())->not->toBe($before);
+    expect($afterReads)->toBe($before)->and($this->store->fingerprint())->not->toBe($before);
 });
 
 it('sees a value put in the session, and not a read', function () {
-    $state = ambient();
+    $this->store = startedStore();
     session()->put('known', 1);
-    $before = $state->fingerprint();
+    $before = $this->store->fingerprint();
 
     session()->get('known');
     session()->has('absent');
-    $afterReads = $state->fingerprint();
+    $afterReads = $this->store->fingerprint();
     session()->put('known', 2);
 
-    expect($afterReads)->toBe($before)->and($state->fingerprint())->not->toBe($before);
+    expect($afterReads)->toBe($before)->and($this->store->fingerprint())->not->toBe($before);
 });
 
 it('sees a counter moved by the rate limiter', function () {
-    $state = ambient();
-    $before = $state->fingerprint();
+    $this->store = startedStore();
+    $before = $this->store->fingerprint();
 
     RateLimiter::hit('known');
 
-    expect($state->fingerprint())->not->toBe($before);
+    expect($this->store->fingerprint())->not->toBe($before);
 });
 
-it('changes when a cache event was counted', function () {
-    $touches = new Touches;
-    $state = ambient($touches);
-    $before = $state->fingerprint();
-
-    $touches->count++;
-
-    expect($state->fingerprint())->not->toBe($before);
-});
-
-it('puts back the cache and the session of a path when it rewinds them', function () {
-    $state = ambient();
+it('puts back the cache and the session of a path when the store stops', function () {
     Cache::put('known', 1);
     session()->put('known', 1);
-    $rewind = new Rewind($state->tracked());
-    $before = $state->fingerprint();
+    $this->store = startedStore();
 
     Cache::put('known', 2);
     Cache::put('another', 1);
     session()->put('known', 2);
-    $changed = $state->fingerprint();
-    $rewind->restore();
+    $this->store->stop();
 
-    expect($changed)->not->toBe($before)->and($state->fingerprint())->toBe($before)->and(Cache::get('known'))->toBe(1)->and(session()->get('known'))->toBe(1);
+    expect(Cache::get('known'))->toBe(1)->and(Cache::has('another'))->toBeFalse()->and(session()->get('known'))->toBe(1);
+});
+
+it('tracks the singletons of your code, the cache and session managers, their in-memory stores and the session handler', function () {
+    config(['session.driver' => 'array', 'cache.default' => 'array']);
+    $counter = new Counter;
+    Cache::put('known', 1);
+    session()->put('known', 1);
+    $state = new SharedState(['counter' => $counter, 'list' => new ArrayObject, 'cache' => app('cache'), 'session' => app('session')]);
+
+    $tracked = $state->tracked();
+
+    expect($tracked)->toContain($counter)
+        ->toContain(app('cache'))
+        ->toContain(app('session'))
+        ->toContain(Cache::getStore())
+        ->toContain(session()->driver())
+        ->toContain(session()->driver()->getHandler())
+        ->toHaveCount(6);
+});
+
+it('tracks no store it cannot look into', function () {
+    config(['cache.default' => 'file', 'cache.stores.file.path' => sys_get_temp_dir()]);
+    Cache::get('absent');
+    $state = new SharedState(['cache' => app('cache')]);
+
+    expect($state->tracked())->toBe([app('cache')]);
 });

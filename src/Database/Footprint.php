@@ -7,7 +7,7 @@ namespace Eznix86\PestStates\Database;
 final readonly class Footprint
 {
     /**
-     * @param  list<Access>  $open  rows the request wrote in its open transaction
+     * @param  list<Access>  $open
      */
     public function __construct(
         public ?Access $access,

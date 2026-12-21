@@ -17,6 +17,10 @@ final class Support
 
     public const string OPEN_CHAIN_THEN_FAILS = 'tests/Fixtures/Suites/OpenChainThenFails.php';
 
+    public const string FINISHED_CHAIN_THEN_FAILS = 'tests/Fixtures/Suites/FinishedChainThenFails.php';
+
+    public const string FINISHED_CHAIN_HELD = 'tests/Fixtures/Suites/FinishedChainHeld.php';
+
     public const string DEAD_VALUE = 'tests/Fixtures/Suites/DeadValue.php';
 
     private const array WORKER_VARIABLES = ['PARATEST', 'TEST_TOKEN', 'UNIQUE_TEST_TOKEN'];

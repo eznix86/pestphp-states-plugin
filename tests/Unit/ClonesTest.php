@@ -46,3 +46,14 @@ it('falls back to a shallow clone when the object cannot be serialized', functio
         ->and($copy->callback)->toBe($original->callback)
         ->and($copy->counter)->toBe($original->counter);
 });
+
+it('copies a value that is an array holding objects, and keeps a value it cannot serialize', function () {
+    $counter = new Counter;
+    $copy = Clones::value(['counter' => $counter, 'n' => 1]);
+    $callback = fn () => 1;
+
+    expect($copy['counter'])->not->toBe($counter)
+        ->and($copy['n'])->toBe(1)
+        ->and(Clones::value($callback))->toBe($callback)
+        ->and(Clones::value(null))->toBeNull();
+});

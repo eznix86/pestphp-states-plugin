@@ -13,7 +13,7 @@ final class CallSpec
     public int $concurrent = 1;
 
     /**
-     * @param  list<list<mixed>>  $argumentOptions  one list of candidate values per argument
+     * @param  list<list<mixed>>  $argumentOptions
      */
     public function __construct(
         public readonly string $method,

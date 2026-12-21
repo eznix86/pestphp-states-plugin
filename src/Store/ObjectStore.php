@@ -13,7 +13,6 @@ use Eznix86\PestStates\Support\Mocks;
 use InvalidArgumentException;
 use LogicException;
 use Mockery\Container;
-use Mockery\MockInterface;
 
 final class ObjectStore implements Store
 {
@@ -25,6 +24,8 @@ final class ObjectStore implements Store
 
     private Snapshot $snapshot;
 
+    private ?Statics $statics = null;
+
     public function __construct()
     {
         $this->snapshot = new Snapshot;
@@ -33,6 +34,7 @@ final class ObjectStore implements Store
     public function start(Spec $spec, Run $run): void
     {
         $this->stop();
+        $this->statics = Statics::save();
         $this->snapshot = new Snapshot($spec->ignoring);
         $this->container = Mocks::container();
         $this->clock = $spec->times === [] ? null : new Clock;
@@ -77,7 +79,7 @@ final class ObjectStore implements Store
 
     public function fingerprint(): string
     {
-        return md5($this->snapshot->fingerprint($this->subject()).($this->clock?->fingerprint() ?? ''));
+        return md5($this->snapshot->fingerprint($this->subject()).($this->clock?->fingerprint() ?? '').(new SharedState([]))->fingerprint());
     }
 
     public function snapshot(): array
@@ -92,6 +94,8 @@ final class ObjectStore implements Store
         $this->subject = null;
         $this->container?->mockery_close();
         $this->container = null;
+        $this->statics?->restore();
+        $this->statics = null;
     }
 
     private function build(Spec $spec, FakeBinder $binder, Autowire $autowire): object
@@ -110,11 +114,6 @@ final class ObjectStore implements Store
             return $autowire->make($class, $spec->constructorArgs);
         }
 
-        $mock = $this->container?->mock($class, $autowire->arguments($class, $spec->constructorArgs));
-        assert($mock instanceof MockInterface);
-        $mock->makePartial()->shouldAllowMockingProtectedMethods();
-        $binder->bind($mock, $class, $spec->helpers);
-
-        return $mock;
+        return $binder->partial($this->container ?? throw new LogicException('The store was not started.'), $class, $autowire->arguments($class, $spec->constructorArgs), $spec->helpers);
     }
 }

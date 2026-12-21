@@ -57,6 +57,14 @@ final class Builder
             return;
         }
 
+        $file = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 1)[0]['file'] ?? null;
+
+        if ($file !== null && Location::isInternal($file)) {
+            UnfinishedChains::defer($this->finish(...));
+
+            return;
+        }
+
         $this->finish();
     }
 

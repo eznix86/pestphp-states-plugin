@@ -84,7 +84,6 @@ final class Scheduler
         private readonly bool $mayCrash,
         private readonly Backend $backend,
         private readonly Isolation $isolation,
-        private readonly bool $reduce = false,
     ) {
         $this->locks = new Locks;
         $this->simulation = $backend instanceof Simulation ? $backend : null;
@@ -220,22 +219,47 @@ final class Scheduler
             $allowed = [...array_values(array_diff($runnable, $covered)), ...$covered];
             $options = $this->mayCrash ? [...$allowed, ...array_map(fn (int $id): int => -$id, $runnable)] : $allowed;
 
-            $event = $this->run->choose('schedule', $options);
-            assert(is_int($event));
+            $kinds = $this->kinds($runnable);
+            $event = $this->run->schedule($options, $kinds);
             $preceding = $this->previous;
-            $this->previous = $this->reduce && $this->run->reduces() && $event > 0 ? ['fiber' => $event, 'footprints' => $this->footprints($runnable), 'changed' => false] : null;
+            $this->previous = $this->run->reduces() && $event > 0 ? ['fiber' => $event, 'footprints' => $this->footprints($runnable), 'changed' => false] : null;
 
             if ($event < 0) {
                 $this->crash(-$event);
-                $this->step->schedule[] = $event;
+                $this->recorded($event, $kinds);
             } elseif ($this->resume($event)) {
-                $this->step->schedule[] = $event;
+                $this->recorded($event, $kinds);
 
                 if (in_array($event, $covered, true) && self::quiet($preceding) && self::quiet($this->previous)) {
                     throw new Pruned('Another order of the same queries covers this one.');
                 }
             }
         }
+    }
+
+    /**
+     * @param  list<int>  $runnable
+     * @return array<int, string>
+     */
+    private function kinds(array $runnable): array
+    {
+        $kinds = [];
+
+        foreach ($runnable as $id) {
+            $statement = $this->pending[$id];
+            $kinds[$id] = trim($statement->type->value.' '.$statement->table);
+        }
+
+        return $kinds;
+    }
+
+    /**
+     * @param  array<int, string>  $kinds
+     */
+    private function recorded(int $event, array $kinds): void
+    {
+        $this->step->schedule[] = $event;
+        $this->step->kinds[] = $kinds[abs($event)];
     }
 
     /**

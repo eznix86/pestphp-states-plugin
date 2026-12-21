@@ -12,6 +12,7 @@ final class Step
      * @param  array<string, string>  $changes
      * @param  list<Query>  $queries
      * @param  list<int>  $schedule
+     * @param  list<string>  $kinds
      */
     public function __construct(
         public readonly string $method,
@@ -21,6 +22,7 @@ final class Step
         public readonly int $times = 1,
         public array $queries = [],
         public array $schedule = [],
+        public array $kinds = [],
         public bool $crashed = false,
         public readonly ?string $job = null,
         public readonly ?string $label = null,

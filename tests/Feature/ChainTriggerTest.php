@@ -116,3 +116,17 @@ it('shows the exception of a test that fails while its chain is still open, not 
         ->and($output)->toContain('the original failure')
         ->and($output)->not->toContain('This exploration has no rules');
 });
+
+it('shows the exception of a test that fails while it holds a finished chain whose rule breaks', function () {
+    [$code, $output] = Support::pest([Support::FINISHED_CHAIN_THEN_FAILS]);
+
+    expect($code)->toBeGreaterThan(0)
+        ->and($output)->toContain('the original failure')
+        ->and($output)->not->toContain('toNever broken');
+});
+
+it('explores a finished chain held in a variable once the test is over', function () {
+    [$code, $output] = Support::pest([Support::FINISHED_CHAIN_HELD]);
+
+    expect($code)->toBeGreaterThan(0)->and($output)->toContain('toNever broken');
+});

@@ -8,6 +8,7 @@ use Closure;
 use Eznix86\PestStates\Result\QueryType;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Grammars\Grammar;
+use LogicException;
 use PDO;
 
 final class SimulatedBackend implements Simulation
@@ -38,6 +39,8 @@ final class SimulatedBackend implements Simulation
 
     private int $level = 0;
 
+    private int $requests = 1;
+
     private ?Grammar $grammar = null;
 
     private ?PDO $pdo = null;
@@ -53,6 +56,7 @@ final class SimulatedBackend implements Simulation
     {
         Scheduler::attach($this->connection);
 
+        $this->requests = $requests;
         $this->level = $this->connection->transactionLevel();
         $this->grammar = $this->connection->getQueryGrammar();
         $this->pdo = $this->connection->getPdo();
@@ -152,16 +156,15 @@ final class SimulatedBackend implements Simulation
         $pdo = $this->connection->getPdo();
         $pdo->exec('ROLLBACK TO SAVEPOINT '.self::SAVEPOINT);
 
+        $deltas = $this->deltas;
         $this->writes = $kept;
         $this->deltas = [];
         $this->images = [];
 
         foreach ($kept as $write) {
-            $this->track($write, function () use ($pdo, $write): void {
-                $statement = $pdo->prepare($write['statement']->sql);
-                $this->connection->bindValues($statement, $this->connection->prepareBindings($write['statement']->bindings));
-                $statement->execute();
-            });
+            $delta = $write['statement']->type === QueryType::Insert ? ($deltas[$write['seq']] ?? null) : null;
+
+            $this->track($write, fn () => $delta instanceof Delta ? $this->rows->reapply($delta) : $this->rerun($write['statement']));
         }
     }
 
@@ -192,6 +195,13 @@ final class SimulatedBackend implements Simulation
         }, $this->connection, Connection::class)();
 
         $this->pdo?->exec('RELEASE SAVEPOINT '.self::SAVEPOINT);
+    }
+
+    private function rerun(Statement $statement): void
+    {
+        $prepared = $this->connection->getPdo()->prepare($statement->sql);
+        $this->connection->bindValues($prepared, $this->connection->prepareBindings($statement->bindings));
+        $prepared->execute();
     }
 
     private function access(Statement $statement): ?Access
@@ -237,10 +247,16 @@ final class SimulatedBackend implements Simulation
     {
         $table = $write['statement']->table;
 
-        if ($table === null || ! $this->rows->tracked($table)) {
+        if ($table === null) {
             $run();
 
             return;
+        }
+
+        $reason = $this->requests > 1 ? $this->rows->untrackable($table) : null;
+
+        if ($reason !== null) {
+            throw new LogicException(sprintf('The table [%s] %s, so the simulator cannot hide a write that is not committed from the other requests. Use onConnection() to run this exploration on a real database.', $table, $reason));
         }
 
         $before = $this->images[$table] ??= $this->rows->read($table);

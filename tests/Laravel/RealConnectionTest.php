@@ -10,10 +10,6 @@ use Eznix86\PestStates\Tests\Fixtures\Laravel\Purchase;
 use Eznix86\PestStates\Tests\Support;
 use Illuminate\Support\Facades\DB;
 
-beforeEach(function () {
-    Product::$seen = [];
-});
-
 function onRealDatabase(): void
 {
     DB::connection()->getDriverName() === 'sqlite' && test()->markTestSkipped('SQLite has one connection and no row locks: onConnection() needs MySQL or PostgreSQL.');
@@ -97,19 +93,23 @@ it('lets the second request wait for the row the first one locked, and lets it t
 
 it('does not show a request the insert another one has not committed, and shows it after the commit', function () {
     onRealDatabase();
+    $seen = [];
 
     replay(Product::factory()->stocked(1))
         ->watching(Purchase::class)
         ->onConnection('testing')
         ->call('peek')->concurrently(2)->interleave([1, 2, 2, 1])
-        ->toNever(fn (Product $product) => false);
+        ->toNever(function (Product $product) use (&$seen) {
+            $seen = Product::$seen;
 
-    expect(Product::$seen)->toBe([1, 2]);
+            return false;
+        });
+
+    expect($seen)->toBe([1, 2]);
 });
 
 it('finds out from the database that a request waits for a row lock the lock table did not predict', function () {
     onRealDatabase();
-    Product::$turn = 0;
 
     $message = explorationFailure(fn () => replay(Product::factory()->stocked(1))
         ->onConnection('testing')
@@ -214,3 +214,15 @@ it('rolls back the real transaction of a request that crashes, and keeps what an
     'no transaction' => ['sendTo', true],
     'in a transaction' => ['safeSendTo', false],
 ]);
+
+it('empties a table the requests wrote to even when the test does not watch it', function () {
+    onRealDatabase();
+
+    expect(Product::factory()->stocked(1))
+        ->canReceive('safePurchase')->concurrently(2)->once()
+        ->mayThrow(OutOfStock::class)
+        ->onConnection('testing')
+        ->toNever(fn (Product $product) => false);
+
+    expect(DB::table('purchases')->count())->toBe(0);
+});

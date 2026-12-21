@@ -20,6 +20,16 @@ final class ScriptedRun extends Run
      */
     private array $events = [];
 
+    /**
+     * @var list<string>
+     */
+    private array $recordedKinds = [];
+
+    /**
+     * @var array<int, string>
+     */
+    private array $offered = [];
+
     private ?string $time = null;
 
     private bool $diverged = false;
@@ -32,15 +42,16 @@ final class ScriptedRun extends Run
     private array $branches = [];
 
     /**
-     * @param  list<int|array{class: string, position: int}>  $script  an option index, or the job to run
+     * @param  list<int|array{class: string, position: int}>  $script
      * @param  array<string, list<mixed>>  $outcomes
-     * @param  list<list<int>>  $schedules  one list of scheduler events per step
-     * @param  list<string|null>  $times  one time per step
-     * @param  array<int, int>  $forced  an option index per choice position, taken once the recorded order stopped fitting
+     * @param  list<list<int>>  $schedules
+     * @param  list<string|null>  $times
+     * @param  array<int, int>  $forced
+     * @param  list<list<string>>  $kinds
      */
-    public function __construct(private readonly array $script, private array $outcomes, private readonly array $schedules = [], private readonly array $times = [], private readonly array $forced = [])
+    public function __construct(private readonly array $script, private array $outcomes, private readonly array $schedules = [], private readonly array $times = [], private readonly array $forced = [], private readonly array $kinds = [], bool $reducible = true)
     {
-        parent::__construct();
+        parent::__construct(reducible: $reducible);
     }
 
     public function beginStep(): void
@@ -48,13 +59,21 @@ final class ScriptedRun extends Run
         parent::beginStep();
 
         $this->time = $this->times[$this->stepIndex] ?? null;
+        $this->recordedKinds = $this->kinds[$this->stepIndex] ?? [];
         $this->events = $this->schedules[$this->stepIndex++] ?? [];
         $this->eventCursor = 0;
     }
 
+    public function schedule(array $options, array $kinds): int
+    {
+        $this->offered = $kinds;
+
+        return parent::schedule($options, $kinds);
+    }
+
     public function reduces(): bool
     {
-        return $this->diverged;
+        return $this->diverged && parent::reduces();
     }
 
     public function divergedAt(): ?int
@@ -134,10 +153,11 @@ final class ScriptedRun extends Run
     private function scheduled(array $options): int
     {
         $forced = $this->forced[$this->cursor()] ?? null;
-        $recorded = $this->events[$this->eventCursor++] ?? null;
+        $recorded = $this->events[$this->eventCursor] ?? null;
+        $kind = $this->recordedKinds[$this->eventCursor++] ?? null;
         $index = $this->diverged || $forced !== null ? false : array_search($recorded, $options, true);
 
-        if (is_int($index)) {
+        if (is_int($index) && $this->matches($options[$index], $kind)) {
             return $index;
         }
 
@@ -146,6 +166,11 @@ final class ScriptedRun extends Run
         $this->branches[] = ['position' => $this->cursor(), 'count' => count($options)];
 
         return $this->within('schedule', $forced ?? 0, count($options));
+    }
+
+    private function matches(mixed $event, ?string $kind): bool
+    {
+        return $kind === null || ! is_int($event) || ($this->offered[abs($event)] ?? $kind) === $kind;
     }
 
     /**

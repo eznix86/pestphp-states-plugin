@@ -85,3 +85,36 @@ it('is exhausted once every scripted call was taken', function () {
 
     expect($run->exhausted())->toBeTrue();
 });
+
+it('stops following the recorded schedule when the request now runs another kind of query', function () {
+    $run = new ScriptedRun([], [], [[1]], kinds: [['update products']]);
+    $run->beginStep();
+
+    expect($run->schedule([1, 2], [1 => 'select products', 2 => 'update products']))->toBe(1)
+        ->and($run->divergedAt())->toBe(1)
+        ->and($run->branches())->toBe([['position' => 0, 'count' => 2]]);
+});
+
+it('stops following the recorded schedule when the request now touches another table', function () {
+    $run = new ScriptedRun([], [], [[2]], kinds: [['update products']]);
+    $run->beginStep();
+
+    expect($run->schedule([1, 2], [1 => 'update products', 2 => 'update purchases']))->toBe(1)
+        ->and($run->divergedAt())->toBe(1);
+});
+
+it('follows the recorded schedule while the kind and the table are the same', function () {
+    $run = new ScriptedRun([], [], [[2]], kinds: [['update products']]);
+    $run->beginStep();
+
+    expect($run->schedule([1, 2], [1 => 'select products', 2 => 'update products']))->toBe(2)
+        ->and($run->divergedAt())->toBeNull();
+});
+
+it('follows a recorded schedule that has no kinds by the request alone', function () {
+    $run = new ScriptedRun([], [], [[2]]);
+    $run->beginStep();
+
+    expect($run->schedule([1, 2], [1 => 'select products', 2 => 'update products']))->toBe(2)
+        ->and($run->divergedAt())->toBeNull();
+});

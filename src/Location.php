@@ -22,7 +22,7 @@ final class Location
         return ['file' => '', 'line' => 0];
     }
 
-    private static function isInternal(string $file): bool
+    public static function isInternal(string $file): bool
     {
         return str_starts_with($file, __DIR__.DIRECTORY_SEPARATOR) || str_contains($file, DIRECTORY_SEPARATOR.'vendor'.DIRECTORY_SEPARATOR);
     }
