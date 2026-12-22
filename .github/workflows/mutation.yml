@@ -17,6 +17,8 @@ jobs:
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
 
     - name: Setup PHP
       uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
@@ -29,4 +31,23 @@ jobs:
       run: composer update --prefer-stable --no-interaction --no-progress --ansi
 
     - name: Mutation tests
+      if: github.event_name != 'pull_request'
       run: composer test:mutate
+
+    - name: Pick the changed files to mutate
+      id: changed
+      if: github.event_name == 'pull_request'
+      env:
+        BASE_REF: ${{ github.base_ref }}
+      run: |
+        listed=$(php -r '$s = json_decode(file_get_contents("composer.json"), true)["scripts"]["test:mutate"]; preg_match("/--path=(\S+)/", implode(" ", (array) $s), $m); echo str_replace(",", "\n", $m[1]);')
+        paths=$(git diff --name-only --diff-filter=AMR "origin/$BASE_REF...HEAD" -- src | while read -r file; do
+          echo "$listed" | while read -r entry; do
+            case "$file" in "$entry"|"$entry"/*) echo "$file" ;; esac
+          done
+        done | sort -u | paste -sd, -)
+        echo "paths=$paths" >> "$GITHUB_OUTPUT"
+
+    - name: Mutation tests on the changed files
+      if: github.event_name == 'pull_request' && steps.changed.outputs.paths != ''
+      run: vendor/bin/pest --mutate --parallel --no-cache --path=${{ steps.changed.outputs.paths }} --min=80 --colors=always
