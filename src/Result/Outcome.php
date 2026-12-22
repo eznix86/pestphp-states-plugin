@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Eznix86\PestStates\Result;
 
 use Eznix86\PestStates\Liveness\Observed;
+use Eznix86\PestStates\Symmetry\State;
 
 final readonly class Outcome
 {
@@ -24,5 +25,6 @@ final readonly class Outcome
         public ?Failure $failure = null,
         public bool $cut = false,
         public ?Observed $observed = null,
+        public ?State $state = null,
     ) {}
 }

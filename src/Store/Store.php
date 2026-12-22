@@ -30,5 +30,10 @@ interface Store
      */
     public function snapshot(): array;
 
+    /**
+     * @return array<array-key, mixed>
+     */
+    public function form(): array;
+
     public function stop(): void;
 }

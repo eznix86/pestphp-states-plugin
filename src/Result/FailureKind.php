@@ -17,4 +17,5 @@ enum FailureKind
     case Uncovered;
     case LivenessBroken;
     case Undecided;
+    case NotAlike;
 }

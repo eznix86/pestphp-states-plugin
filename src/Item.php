@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Eznix86\PestStates;
 
+use Eznix86\PestStates\Result\Failure;
+
 final readonly class Item
 {
     /**
@@ -13,5 +15,6 @@ final readonly class Item
         public array $prefix,
         public ?string $node = null,
         public int $option = 0,
+        public ?Failure $verdict = null,
     ) {}
 }

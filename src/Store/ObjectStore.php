@@ -82,6 +82,11 @@ final class ObjectStore implements Store
         return md5($this->snapshot->fingerprint($this->subject()).($this->clock?->fingerprint() ?? '').(new SharedState([]))->fingerprint());
     }
 
+    public function form(): array
+    {
+        return ['subject' => $this->snapshot->fields($this->subject()), 'clock' => $this->clock?->fingerprint(), 'shared' => (new SharedState([]))->fingerprint()];
+    }
+
     public function snapshot(): array
     {
         return $this->snapshot->display($this->subject());

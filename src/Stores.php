@@ -24,6 +24,10 @@ final class Stores
             throw new LogicException('withQueue() needs a booted Laravel app. Run the test with the Testbench or Laravel TestCase.');
         }
 
+        if (Laravel::active() && $spec->alike !== []) {
+            throw new LogicException('alike() does not work with a Laravel app yet. Run the test without the Testbench or Laravel TestCase.');
+        }
+
         if (Laravel::active()) {
             return new DatabaseStore;
         }

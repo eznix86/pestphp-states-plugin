@@ -31,9 +31,9 @@ final class RuleChecker
     /**
      * @param  list<Step>  $steps
      */
-    public function never(array $steps, ?object $before): ?Failure
+    public function never(array $steps, ?object $before, ?object $subject = null): ?Failure
     {
-        $subject = $this->store->subject();
+        $subject ??= $this->store->subject();
 
         foreach ($this->spec->rules as $index => $rule) {
             if ($rule->kind !== RuleKind::Never || ! $rule->check instanceof Closure) {
@@ -68,9 +68,9 @@ final class RuleChecker
      * @param  list<Step>  $steps
      * @param  array<int, bool>  $triggered
      */
-    public function end(array $steps, array $triggered): ?Failure
+    public function end(array $steps, array $triggered, ?object $subject = null): ?Failure
     {
-        $subject = $this->store->subject();
+        $subject ??= $this->store->subject();
 
         foreach ($this->spec->rules as $index => $rule) {
             if ($rule->kind !== RuleKind::EndUp || ! $rule->check instanceof Closure) {
@@ -93,10 +93,12 @@ final class RuleChecker
      * @param  array<int, bool>  $triggered
      * @return array<int, bool>
      */
-    public function trigger(array $triggered): array
+    public function trigger(array $triggered, ?object $subject = null): array
     {
+        $subject ??= $this->store->subject();
+
         foreach ($this->spec->rules as $index => $rule) {
-            if ($rule->kind === RuleKind::EndUp && $rule->when instanceof Closure && (bool) ($rule->when)($this->store->subject())) {
+            if ($rule->kind === RuleKind::EndUp && $rule->when instanceof Closure && (bool) ($rule->when)($subject)) {
                 $triggered[$index] = true;
             }
         }

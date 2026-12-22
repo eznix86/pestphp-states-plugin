@@ -25,6 +25,11 @@ class Run
      */
     private array $fakeCalls = [];
 
+    /**
+     * @var list<array{int, list<Option>}>
+     */
+    private array $trail = [];
+
     private int $cursor = 0;
 
     private int $step = 0;
@@ -61,7 +66,19 @@ class Run
      */
     public function chooseCall(array $available): int
     {
-        return $this->chooseIndex('call', count($available));
+        $position = count($this->taken);
+        $index = $this->chooseIndex('call', count($available));
+        $this->trail[] = [$position, $available];
+
+        return $index;
+    }
+
+    /**
+     * @return list<array{int, list<Option>}>
+     */
+    public function trail(): array
+    {
+        return $this->trail;
     }
 
     /**

@@ -28,5 +28,6 @@ final readonly class Failure
         public array $notes = [],
         public ?int $loop = null,
         public ?string $advice = null,
+        public ?string $detail = null,
     ) {}
 }

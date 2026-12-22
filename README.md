@@ -112,6 +112,19 @@ A call that throws an exception you list with `mayThrow()` is refused: the path 
 ->mayThrow(InsufficientFunds::class, AlreadyPaid::class)
 ```
 
+### Alike values
+
+When the values of a list are the same to the subject, mark them with `alike()`. The search then explores one state for each group of mirror states:
+
+```php
+expect(Room::class)
+    ->canReceive('switchOn')->with(['lamp1', 'lamp2', 'lamp3'])->alike()
+    ->canReceive('switchOff')->with(['lamp1', 'lamp2', 'lamp3'])->alike()
+    ->toNever(fn (Room $room) => $room->lit() > 3);
+```
+
+It checks the claim. If a value behaves differently, the test fails and says which values are not alike. The values must start the same, or the test throws. Rules may name one of the values: each rule is checked on every swap of the values, and a failure shows a real path. Values must be strings or ints, and a map keyed by them keeps its order, so two maps in another order are two states. `alike()` does not work with liveness rules or a Laravel app, and a `--random` run ignores it.
+
 ### Which state counts
 
 For Eloquent subjects, the subject's table is the state. Add other tables, and leave out columns that do not matter:
@@ -160,6 +173,7 @@ The examples use an order that goes pending, then paid, then shipped.
 | `fairly('m')` | Assumes `m` is called in the end, while it stays possible. | Never by itself. Without it, `toEventually` fails when `m` is simply never called. | The customer can always pay, so they pay in the end. |
 | `stronglyFairly('m')` | Like `fairly`, for a call that is possible only now and then. | Never by itself. Use it when `fairly` is not enough. | Paying works only while the gateway is up, and the customer still pays in the end. |
 | `->not->toNever(c)` | The bug must exist: some path reaches `c`. | No path reaches `c`. | Prove the old code can ship an unpaid order. |
+| `->alike()` | The values of the `with()` list just before it are the same. Explore one of each mirror state. | Two of the values behave differently. | Three lamps that all work the same. |
 
 Liveness rules need a complete run. On a bounded run they fail and say why.
 

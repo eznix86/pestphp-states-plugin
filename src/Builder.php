@@ -31,6 +31,11 @@ final class Builder
 
     private ?FakeMethod $lastHelper = null;
 
+    /**
+     * @var list<mixed>|null
+     */
+    private ?array $lastValues = null;
+
     private bool $armed = true;
 
     private bool $atMost = false;
@@ -77,9 +82,12 @@ final class Builder
     {
         if (! $this->lastCall instanceof CallSpec) {
             $this->spec->constructorArgs = $arguments;
+            $this->lastValues = null;
 
             return $this;
         }
+
+        $this->lastValues = null;
 
         foreach ($arguments as $options) {
             if (! is_array($options) || $options === []) {
@@ -89,6 +97,19 @@ final class Builder
             $this->lastCall->argumentOptions[] = array_values($options);
         }
 
+        $this->lastValues = count($arguments) === 1 ? $this->lastCall->argumentOptions[array_key_last($this->lastCall->argumentOptions)] : null;
+
+        return $this;
+    }
+
+    public function alike(): self
+    {
+        if ($this->lastValues === null) {
+            throw new LogicException('alike() must come right after with() on a call, with one list of values.');
+        }
+
+        $this->spec->addAlike($this->lastValues);
+
         return $this;
     }
 
@@ -97,6 +118,7 @@ final class Builder
         $this->assertLimitGiven();
         $this->spec->calls[] = $this->lastCall = new CallSpec($method);
         $this->lastHelper = null;
+        $this->lastValues = null;
 
         return $this;
     }
@@ -142,6 +164,7 @@ final class Builder
     {
         $this->spec->helpers[] = $this->lastHelper = new FakeMethod($method);
         $this->lastCall = null;
+        $this->lastValues = null;
 
         return $this;
     }

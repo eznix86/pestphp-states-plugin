@@ -6,6 +6,7 @@ namespace Eznix86\PestStates\Spec;
 
 use Eznix86\PestStates\Support\Name;
 use Illuminate\Database\Eloquent\Factories\Factory;
+use LogicException;
 
 final class Spec
 {
@@ -72,6 +73,11 @@ final class Spec
     public array $closures = [];
 
     /**
+     * @var list<list<int|string>>
+     */
+    public array $alike = [];
+
+    /**
      * @var array<string, Fairness>
      */
     public array $fairness = [];
@@ -100,8 +106,40 @@ final class Spec
         return array_any($this->mayThrow, fn (string $class): bool => $e instanceof $class);
     }
 
+    /**
+     * @param  list<mixed>  $values
+     */
+    public function addAlike(array $values): void
+    {
+        $values = self::alikeValues($values);
+
+        if ($this->liveness() !== []) {
+            throw new LogicException('alike() is not supported with liveness rules yet.');
+        }
+
+        $keys = array_map(strval(...), $values);
+
+        foreach ($this->alike as $group) {
+            $shared = array_intersect($keys, array_map(strval(...), $group));
+
+            if (count($shared) === count($keys) && count($keys) === count($group)) {
+                return;
+            }
+
+            if ($shared !== []) {
+                throw new LogicException(sprintf('alike() lists share the value [%s] without being the same list.', reset($shared)));
+            }
+        }
+
+        $this->alike[] = $values;
+    }
+
     public function add(Rule $rule): void
     {
+        if ($rule->isLiveness() && $this->alike !== []) {
+            throw new LogicException(sprintf('alike() is not supported with liveness rules yet, so %s() cannot follow it.', $rule->kind->value));
+        }
+
         $this->rules[] = $rule;
 
         foreach ([$rule->when, $rule->check] as $closure) {
@@ -109,6 +147,29 @@ final class Spec
                 $this->closures[] = $closure;
             }
         }
+    }
+
+    /**
+     * @param  list<mixed>  $values
+     * @return list<int|string>
+     */
+    private static function alikeValues(array $values): array
+    {
+        $checked = [];
+
+        foreach ($values as $value) {
+            if (! is_int($value) && ! is_string($value)) {
+                throw new LogicException(sprintf('alike() takes strings or ints, [%s] is not one.', get_debug_type($value)));
+            }
+
+            $checked[] = $value;
+        }
+
+        if (count($checked) < 2 || count(array_unique(array_map(strval(...), $checked))) !== count($checked)) {
+            throw new LogicException('alike() needs at least two different values.');
+        }
+
+        return $checked;
     }
 
     public function hasRule(RuleKind $kind): bool

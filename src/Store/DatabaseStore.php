@@ -174,6 +174,11 @@ final class DatabaseStore implements Store
         return md5($tables.$subject.$jobs.($this->clock?->fingerprint() ?? '').$this->ambient->fingerprint());
     }
 
+    public function form(): array
+    {
+        throw new LogicException('alike() does not work with a Laravel app yet.');
+    }
+
     public function snapshot(): array
     {
         $model = $this->subjects->model();

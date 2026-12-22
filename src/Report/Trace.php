@@ -99,6 +99,7 @@ final class Trace
             FailureKind::Uncovered => 'strict(): the test leaves part of its model unused',
             FailureKind::LivenessBroken => ($failure->rule?->kind->value ?? 'liveness rule').' not met',
             FailureKind::Undecided => ($failure->rule?->kind->value ?? 'liveness rule').' cannot be decided',
+            FailureKind::NotAlike => 'alike() marks values that are not alike',
         };
 
         $after = $failure->kind === FailureKind::LivenessBroken ? self::loopSummary($failure) : $after;
@@ -274,6 +275,7 @@ final class Trace
             FailureKind::Uncovered => implode("\n  ", [...$failure->notes, 'strict() fails the test on these notes. Remove the unused calls and outcomes, or remove strict().']),
             FailureKind::LivenessBroken => self::unmet($spec, $failure, $rule),
             FailureKind::Undecided => self::undecided($failure, $rule, $result),
+            FailureKind::NotAlike => $failure->detail ?? '',
         };
     }
 
