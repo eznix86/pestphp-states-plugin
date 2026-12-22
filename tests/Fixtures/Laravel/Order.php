@@ -68,6 +68,27 @@ final class Order extends Model
         ChargeOrder::dispatch($this->id, $guarded);
     }
 
+    public function settleAtomically(): void
+    {
+        DB::transaction(function (): void {
+            $this->update(['status' => 'paid']);
+
+            throw new NotAllowed;
+        });
+    }
+
+    public function settleThenFail(): void
+    {
+        $this->update(['status' => 'paid']);
+
+        throw new NotAllowed;
+    }
+
+    public function remove(): void
+    {
+        $this->delete();
+    }
+
     public function refund(): void
     {
         $this->payments()->update(['amount' => 0]);

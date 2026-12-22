@@ -28,6 +28,6 @@ final readonly class Rule
 
     public function isBeforeAfter(): bool
     {
-        return $this->kind === RuleKind::Never && $this->arity() >= 2;
+        return $this->kind === RuleKind::EveryStep || ($this->kind === RuleKind::Never && $this->arity() >= 2);
     }
 }

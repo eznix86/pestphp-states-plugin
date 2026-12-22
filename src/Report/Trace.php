@@ -89,6 +89,7 @@ final class Trace
         $after = sprintf('after %d step%s', $count, $count === 1 ? '' : 's');
         $what = match ($failure->kind) {
             FailureKind::RuleBroken => 'toNever broken',
+            FailureKind::StepBroken => 'onEveryStep broken',
             FailureKind::EndUpMissed => 'toEndUp not true at the end of a path',
             FailureKind::Stalled => 'toNeverStall: stuck',
             FailureKind::Unexpected => 'unexpected exception',
@@ -138,8 +139,8 @@ final class Trace
                 self::fakes($step),
                 $index === $last && $failure->kind === FailureKind::Unexpected && $failure->exception instanceof Throwable
                     ? self::thrown($failure)
-                    : self::changes($step),
-                $index === $last && in_array($failure->kind, [FailureKind::RuleBroken, FailureKind::Unexpected], true) ? '✗' : '',
+                    : self::changes($step, $index === $last && $failure->kind === FailureKind::StepBroken),
+                self::marker($failure, $index === $last),
             ];
         }
 
@@ -215,9 +216,22 @@ final class Trace
         ), ...($step->outcome === null ? [] : [$step->outcome])]);
     }
 
-    private static function changes(Step $step): string
+    private static function marker(Failure $failure, bool $last): string
     {
-        return implode(', ', array_map(fn (string $value, string $field): string => $field.': '.$value, $step->changes, array_keys($step->changes)));
+        return match (true) {
+            ! $last => '',
+            $failure->kind === FailureKind::StepBroken => '<- this step',
+            default => in_array($failure->kind, [FailureKind::RuleBroken, FailureKind::Unexpected], true) ? '✗' : '',
+        };
+    }
+
+    private static function changes(Step $step, bool $showWas = false): string
+    {
+        return implode(', ', array_map(
+            fn (string $value, string $field): string => $field.': '.($showWas && isset($step->was[$field]) ? $step->was[$field].' -> ' : '').$value,
+            $step->changes,
+            array_keys($step->changes),
+        ));
     }
 
     private static function thrown(Failure $failure): string
@@ -233,7 +247,7 @@ final class Trace
             return $failure->file !== null ? self::relative($failure->file).':'.($failure->line ?? 0) : null;
         }
 
-        if ($failure->kind !== FailureKind::RuleBroken || $failure->steps === []) {
+        if (! in_array($failure->kind, [FailureKind::RuleBroken, FailureKind::StepBroken], true) || $failure->steps === []) {
             return null;
         }
 
@@ -257,6 +271,7 @@ final class Trace
 
         return match ($failure->kind) {
             FailureKind::RuleBroken => 'Rule broken: toNever('.$rule.')',
+            FailureKind::StepBroken => 'Rule broken: onEveryStep('.$rule.')',
             FailureKind::EndUpMissed => 'At the end of this path, toEndUp('.$rule.') is false.',
             FailureKind::Stalled => sprintf(
                 'In this state %s all throw. The subject cannot move forward.',

@@ -22,6 +22,7 @@ use Eznix86\PestStates\Support\Entry;
 use LogicException;
 use PHPUnit\Framework\Assert;
 use PHPUnit\Framework\ExpectationFailedException;
+use ReflectionFunction;
 
 final class Builder
 {
@@ -236,6 +237,17 @@ final class Builder
         return $this;
     }
 
+    public function onEveryStep(Closure $check): self
+    {
+        if ((new ReflectionFunction($check))->getNumberOfParameters() < 2) {
+            throw new LogicException('onEveryStep() takes a closure with two parameters: the subject before the step and after it.');
+        }
+
+        $this->spec->add(new Rule(RuleKind::EveryStep, $check));
+
+        return $this;
+    }
+
     public function toNeverStall(?Closure $unless = null): self
     {
         $this->spec->add(new Rule(RuleKind::Stall, $unless));
@@ -315,7 +327,7 @@ final class Builder
     {
         return match (true) {
             $this->atMost => new LogicException('atMost() must be followed by once(), twice() or times().'),
-            $this->spec->rules === [] => new LogicException('This exploration has no rules. End the chain with toNever(), toEndUp(), toNeverStall() or toEventually().'),
+            $this->spec->rules === [] => new LogicException('This exploration has no rules. End the chain with toNever(), onEveryStep(), toEndUp(), toNeverStall() or toEventually().'),
             $this->spec->fairness !== [] && $this->spec->liveness() === [] => new LogicException('fairly() and stronglyFairly() need a liveness rule: toEventually(), toAlwaysEventually() or toEventuallyAlways().'),
             default => $this->danglingWhen() ?? ($this->spec->calls === [] ? new LogicException('This exploration has no calls. Add canReceive() with the methods to try.') : $this->unknownFairness()),
         };

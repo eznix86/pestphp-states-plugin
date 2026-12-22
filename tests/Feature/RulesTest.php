@@ -5,6 +5,8 @@ declare(strict_types=1);
 use Eznix86\PestStates\Tests\Fixtures\Checkout;
 use Eznix86\PestStates\Tests\Fixtures\Gate;
 use Eznix86\PestStates\Tests\Fixtures\NotAllowed;
+use Eznix86\PestStates\Tests\Fixtures\Overdraft;
+use Eznix86\PestStates\Tests\Fixtures\Overdrawn;
 use Eznix86\PestStates\Tests\Fixtures\PaymentGateway;
 use Eznix86\PestStates\Tests\Fixtures\Shipment;
 use Eznix86\PestStates\Tests\Fixtures\TimeoutException;
@@ -106,4 +108,23 @@ it('reports a bug that the explorer was told to expect when the rest of the chai
         ->mayThrow(NotAllowed::class)
         ->not->toNever(fn (Shipment $s) => $s->isShipped())
         ->toNever(fn (Shipment $s) => ! $s->isPacked() && $s->isShipped());
+});
+
+it('checks the state a refused call leaves behind', function () {
+    $message = explorationFailure(fn () => expect(Overdraft::class)
+        ->canReceive('withdraw')->with([15])
+        ->mayThrow(Overdrawn::class)
+        ->toNever(fn (Overdraft $a) => $a->balance < 0));
+
+    expect($message)->toContain('toNever broken, after 1 step')->toContain('1  withdraw(15)');
+});
+
+it('goes on from the state a refused call leaves behind', function () {
+    $message = explorationFailure(fn () => expect(Overdraft::class)
+        ->canReceive('withdraw')->with([15])
+        ->canReceive('deposit')->with([20])
+        ->mayThrow(Overdrawn::class)
+        ->toNever(fn (Overdraft $a) => $a->balance === 15));
+
+    expect($message)->toContain('after 2 steps')->toContain('1  withdraw(15)')->toContain('2  deposit(20)');
 });

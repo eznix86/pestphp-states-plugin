@@ -60,6 +60,11 @@ final class LockTable
         return isset($this->granted()[$request]);
     }
 
+    public function holders(): int
+    {
+        return count($this->granted());
+    }
+
     public function blocksOthers(): bool
     {
         return $this->locks->heldAgainst(self::PROBE, new Lock('items', 'a', true)) || $this->locks->heldAgainst(self::PROBE, new Lock('items', 'b', true));

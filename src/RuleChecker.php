@@ -33,7 +33,7 @@ final class RuleChecker
      */
     public function never(array $steps, ?object $before): ?Failure
     {
-        $subject = $this->store->subject();
+        $subject = $this->store->current();
 
         foreach ($this->spec->rules as $index => $rule) {
             if ($rule->kind !== RuleKind::Never || ! $rule->check instanceof Closure) {
@@ -66,11 +66,33 @@ final class RuleChecker
 
     /**
      * @param  list<Step>  $steps
+     */
+    public function step(array $steps, Step $step, ?object $before): ?Failure
+    {
+        $subject = $this->store->current();
+
+        foreach ($this->spec->rules as $rule) {
+            if ($rule->kind !== RuleKind::EveryStep || ! $rule->check instanceof Closure) {
+                continue;
+            }
+
+            if (! (bool) ($rule->check)($before, $subject)) {
+                $site = end($step->fakeCalls);
+
+                return new Failure(FailureKind::StepBroken, $steps, $rule, file: $site === false ? null : $site->file, line: $site === false ? null : $site->line);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  list<Step>  $steps
      * @param  array<int, bool>  $triggered
      */
     public function end(array $steps, array $triggered): ?Failure
     {
-        $subject = $this->store->subject();
+        $subject = $this->store->current();
 
         foreach ($this->spec->rules as $index => $rule) {
             if ($rule->kind !== RuleKind::EndUp || ! $rule->check instanceof Closure) {
@@ -96,7 +118,7 @@ final class RuleChecker
     public function trigger(array $triggered): array
     {
         foreach ($this->spec->rules as $index => $rule) {
-            if ($rule->kind === RuleKind::EndUp && $rule->when instanceof Closure && (bool) ($rule->when)($this->store->subject())) {
+            if ($rule->kind === RuleKind::EndUp && $rule->when instanceof Closure && (bool) ($rule->when)($this->store->current())) {
                 $triggered[$index] = true;
             }
         }
@@ -114,7 +136,7 @@ final class RuleChecker
      */
     public function observe(): array
     {
-        $subject = $this->store->subject();
+        $subject = $this->store->current();
 
         return array_map(
             fn (Rule $rule): Holds => new Holds($rule->when instanceof Closure && (bool) ($rule->when)($subject), $rule->check instanceof Closure && (bool) ($rule->check)($subject)),

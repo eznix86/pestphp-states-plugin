@@ -154,7 +154,12 @@ final class DatabaseStore implements Store
         return $this->subjects->subject();
     }
 
-    public function copy(): object
+    public function current(): ?object
+    {
+        return $this->subjects->current();
+    }
+
+    public function copy(): ?object
     {
         return $this->subjects->copy();
     }

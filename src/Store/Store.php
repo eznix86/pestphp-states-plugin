@@ -16,7 +16,9 @@ interface Store
 
     public function subject(): object;
 
-    public function copy(): object;
+    public function current(): ?object;
+
+    public function copy(): ?object;
 
     /**
      * @return list<array{class: string, position: int, label: string}>

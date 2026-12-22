@@ -9,6 +9,7 @@ enum RuleKind: string
     case Never = 'toNever';
     case EndUp = 'toEndUp';
     case Stall = 'toNeverStall';
+    case EveryStep = 'onEveryStep';
     case Eventually = 'toEventually';
     case AlwaysEventually = 'toAlwaysEventually';
     case EventuallyAlways = 'toEventuallyAlways';

@@ -23,6 +23,11 @@ it('never gives a shared lock next to an exclusive lock of another request', fun
         ->toNever(fn (LockTable $table) => $table->sharedNextToExclusive('a') || $table->sharedNextToExclusive('b'));
 });
 
+it('changes the holders of at most one request in a step', function () {
+    lockTable()()
+        ->onEveryStep(fn (LockTable $before, LockTable $after) => abs($after->holders() - $before->holders()) <= 1);
+});
+
 it('holds nothing for a request once it committed or rolled back', function () {
     lockTable()()
         ->toNever(fn (LockTable $table) => $table->leaks());

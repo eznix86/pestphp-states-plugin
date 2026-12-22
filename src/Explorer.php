@@ -134,22 +134,28 @@ final class Explorer
             }
 
             $before = $this->rules->needsBefore() ? $this->store->copy() : null;
+            $fingerprint = $this->spec->mayThrow === [] ? null : $this->store->fingerprint();
+            $moved = false;
 
             try {
                 $this->store->call($step);
             } catch (Throwable $e) {
                 $step->fakeCalls = $run->fakeCalls();
+                $moved = $fingerprint !== null && $this->isRefusal($e) && $fingerprint !== $this->store->fingerprint();
 
-                return $this->thrown($e, $run, $steps);
+                if (! $moved) {
+                    return $this->thrown($e, $run, $steps);
+                }
             }
 
-            $this->coverage->allow($option);
-            $step->fakeCalls = $run->fakeCalls();
-            $current = $this->store->snapshot();
-            $step->changes = array_diff_assoc($current, $previous) + array_fill_keys(array_diff(array_keys($previous), array_keys($current)), 'unset');
-            $previous = $current;
+            if (! $moved) {
+                $this->coverage->allow($option);
+            }
 
-            $failure = $this->rules->never($steps, $before);
+            $step->fakeCalls = $run->fakeCalls();
+            $previous = $this->describe($step, $previous);
+
+            $failure = $this->rules->never($steps, $before) ?? $this->rules->step($steps, $step, $before);
 
             if ($failure instanceof Failure) {
                 return $this->outcome(Status::Failed, $run, $steps, failure: $failure);
@@ -157,6 +163,24 @@ final class Explorer
 
             $triggered = $this->rules->trigger($triggered);
         }
+    }
+
+    private function isRefusal(Throwable $e): bool
+    {
+        return ! $e instanceof Deadlock && ! $e instanceof Pruned && $this->spec->isRefusal($e);
+    }
+
+    /**
+     * @param  array<string, string>  $previous
+     * @return array<string, string>
+     */
+    private function describe(Step $step, array $previous): array
+    {
+        $current = $this->store->snapshot();
+        $step->changes = array_diff_assoc($current, $previous) + array_fill_keys(array_diff(array_keys($previous), array_keys($current)), 'unset');
+        $step->was = $previous;
+
+        return $current;
     }
 
     /**
@@ -358,7 +382,7 @@ final class Explorer
 
             $stall = $this->spec->firstRule(RuleKind::Stall);
 
-            if ($stall instanceof Rule && $stall->check instanceof Closure && (bool) ($stall->check)($store->subject())) {
+            if ($stall instanceof Rule && $stall->check instanceof Closure && (bool) ($stall->check)($store->current())) {
                 return $this->rules->end($steps, $triggered);
             }
 

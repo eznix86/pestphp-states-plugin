@@ -69,9 +69,24 @@ final class Subjects
         return $this->model instanceof Model ? $this->fresh($this->model) : $this->service();
     }
 
-    public function copy(): object
+    public function current(): ?object
     {
-        return $this->model instanceof Model ? $this->fresh($this->model) : Clones::of($this->service());
+        return $this->model instanceof Model ? $this->model->fresh() : $this->service();
+    }
+
+    public function copy(): ?object
+    {
+        if (! $this->model instanceof Model) {
+            return Clones::deep($this->service());
+        }
+
+        $before = $this->model->fresh();
+
+        if ($before instanceof Model) {
+            $before->preventsLazyLoading = true;
+        }
+
+        return $before;
     }
 
     public function service(): object

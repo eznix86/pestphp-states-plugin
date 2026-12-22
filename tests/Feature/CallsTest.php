@@ -7,6 +7,7 @@ use Eznix86\PestStates\Tests\Fixtures\Counter;
 use Eznix86\PestStates\Tests\Fixtures\Gate;
 use Eznix86\PestStates\Tests\Fixtures\Ledger;
 use Eznix86\PestStates\Tests\Fixtures\NotAllowed;
+use Eznix86\PestStates\Tests\Fixtures\Shipment;
 use Eznix86\PestStates\Tests\Fixtures\Vault;
 
 it('tries every combination of the argument values', function () {
@@ -93,11 +94,18 @@ it('gives a rule with two parameters the state before and after the step', funct
         ->toNever(fn (Counter $before, Counter $after) => $after->count() < $before->count());
 });
 
-it('stops a path at a refused call and goes on from the unchanged state', function () {
-    expect(Vault::class)
+it('stops a path at a refused call that changed nothing', function () {
+    expect(Shipment::class)
+        ->canReceive('ship')
+        ->mayThrow(NotAllowed::class)
+        ->toNever(fn (Shipment $s) => $s->isShipped());
+});
+
+it('goes on after a refused call that changed the subject', function () {
+    expect(explorationFailure(fn () => expect(Vault::class)
         ->canReceive('open')
         ->mayThrow(NotAllowed::class)
-        ->toNever(fn (Vault $v) => $v->attempts() > 1);
+        ->toNever(fn (Vault $v) => $v->attempts() > 1)))->toContain('after 2 steps');
 });
 
 it('needs the exact count on every path with once() and not with atMost()', function (bool $atMost, bool $fails) {

@@ -67,9 +67,14 @@ final class ObjectStore implements Store
         return $this->subject ?? throw new InvalidArgumentException('The store was not started.');
     }
 
+    public function current(): object
+    {
+        return $this->subject();
+    }
+
     public function copy(): object
     {
-        return Clones::of($this->subject());
+        return Clones::deep($this->subject());
     }
 
     public function jobs(): array

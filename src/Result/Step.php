@@ -10,6 +10,7 @@ final class Step
      * @param  list<mixed>  $arguments
      * @param  list<FakeCall>  $fakeCalls
      * @param  array<string, string>  $changes
+     * @param  array<string, string>  $was
      * @param  list<Query>  $queries
      */
     public function __construct(
@@ -17,6 +18,7 @@ final class Step
         public readonly array $arguments,
         public array $fakeCalls = [],
         public array $changes = [],
+        public array $was = [],
         public readonly int $times = 1,
         public array $queries = [],
         public bool $crashed = false,

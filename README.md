@@ -132,6 +132,9 @@ When a rule breaks, the failure prints the shortest path to the break.
 // with two parameters, compares each step with the one before
 ->toNever(fn (Order $before, Order $after) => $after->total < $before->total)
 
+// must be true on every step, given the subject before and after it
+->onEveryStep(fn (Order $before, Order $after) => $before->status !== 'shipped' || $after->status === 'shipped')
+
 // must be true at the end of every path
 ->toEndUp(fn (Order $o) => $o->isPaid() || $o->isCancelled())
 
@@ -150,6 +153,7 @@ The examples use an order that goes pending, then paid, then shipped.
 | Method | What it means | Fails when | Example |
 |--------|---------------|------------|---------|
 | `toNever(c)` | `c` is never true, on any path. | A path reaches a state where `c` is true. | An order is never shipped before it is paid. |
+| `onEveryStep(c)` | `c` gets the subject before and after each call, and is true for every call. | A call makes `c` false. The trace marks that step. | An order never goes back from shipped. |
 | `toEndUp(c)` | Every path that stops ends with `c` true. | A path stops with `c` false. | Every order ends paid or cancelled. |
 | `whenever(p)->toEndUp(q)` | Once `p` is true, every path that stops ends with `q` true. | A path reaches `p`, then stops with `q` false. | A paid order ends shipped. |
 | `toNeverStall(unless: c)` | There is always a next call, except where `c` is true. | A path reaches a state with no allowed call, and `c` is false. | Only a cancelled order may have nothing left to do. |
@@ -164,6 +168,8 @@ The examples use an order that goes pending, then paid, then shipped.
 Liveness rules need a complete run. On a bounded run they fail and say why.
 
 You can chain several rules. They are all checked in one exploration.
+
+`onEveryStep` checks a call that throws an exception from `mayThrow()` too, when the call changed the subject. On an Eloquent subject, `$before` holds the row's columns. Reading a relation on `$before` throws, so read relations through `$after` only. When a call deletes the row, `$after` is `null`, so write `fn (?Order $before, ?Order $after) => ...` to state that a paid order is never deleted.
 
 A path ends when no call is allowed, or when `maxSteps` cuts it in a new state. A path that returns to a state already seen is not an end.
 

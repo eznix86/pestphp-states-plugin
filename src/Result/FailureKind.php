@@ -7,6 +7,7 @@ namespace Eznix86\PestStates\Result;
 enum FailureKind
 {
     case RuleBroken;
+    case StepBroken;
     case EndUpMissed;
     case Stalled;
     case Unexpected;
