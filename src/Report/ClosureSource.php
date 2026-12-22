@@ -10,7 +10,10 @@ use ReflectionFunction;
 
 final class ClosureSource
 {
-    public static function of(Closure $closure): string
+    /**
+     * @param  list<Closure>  $registered
+     */
+    public static function of(Closure $closure, array $registered = []): string
     {
         $reflection = new ReflectionFunction($closure);
         $file = $reflection->getFileName();
@@ -26,8 +29,10 @@ final class ClosureSource
         $tokens = array_values(PhpToken::tokenize('<?php '.$code));
         $parameters = array_map(fn (\ReflectionParameter $parameter): string => '$'.$parameter->getName(), $reflection->getParameters());
 
+        $skip = self::twinsBefore($closure, $registered);
+
         foreach ($tokens as $index => $token) {
-            if (! $token->is([T_FN, T_FUNCTION]) || self::parameterNames($tokens, $index) !== $parameters) {
+            if (! $token->is([T_FN, T_FUNCTION]) || self::parameterNames($tokens, $index) !== $parameters || $skip-- > 0) {
                 continue;
             }
 
@@ -38,6 +43,32 @@ final class ClosureSource
         }
 
         return 'fn () => ...';
+    }
+
+    /**
+     * @param  list<Closure>  $registered
+     */
+    private static function twinsBefore(Closure $closure, array $registered): int
+    {
+        $twins = 0;
+        $signature = self::signature($closure);
+
+        foreach ($registered as $other) {
+            if ($other === $closure) {
+                break;
+            }
+
+            $twins += self::signature($other) === $signature ? 1 : 0;
+        }
+
+        return $twins;
+    }
+
+    private static function signature(Closure $closure): string
+    {
+        $reflection = new ReflectionFunction($closure);
+
+        return json_encode([$reflection->getFileName(), $reflection->getStartLine(), array_map(fn (\ReflectionParameter $parameter): string => $parameter->getName(), $reflection->getParameters())], JSON_THROW_ON_ERROR);
     }
 
     /**

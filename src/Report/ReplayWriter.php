@@ -98,7 +98,7 @@ final class ReplayWriter
         }
 
         if ($failure->rule instanceof Rule) {
-            $lines[] = $this->rule($failure->rule, $failure);
+            $lines[] = $this->rule($spec, $failure->rule, $failure);
         }
 
         $name = (string) preg_replace('/^(it|test)\s+/i', '', $spec->testName);
@@ -123,9 +123,9 @@ final class ReplayWriter
         return $outcomes;
     }
 
-    private function rule(Rule $rule, Failure $failure): string
+    private function rule(Spec $spec, Rule $rule, Failure $failure): string
     {
-        $source = fn (?Closure $closure): string => $closure instanceof Closure ? ClosureSource::of($closure) : '';
+        $source = fn (?Closure $closure): string => $closure instanceof Closure ? ClosureSource::of($closure, $spec->closures) : '';
 
         return match ($rule->kind) {
             RuleKind::Never => '->toNever('.$source($rule->check).')',
@@ -136,7 +136,7 @@ final class ReplayWriter
             RuleKind::Stall => '->toNeverStall(['.implode(', ', array_map(
                 fn (array $call): string => '['.var_export($call['method'], true).', '.Export::array($call['arguments']).']',
                 $failure->stalledCalls,
-            )).']'.($rule->check instanceof Closure ? ', unless: '.ClosureSource::of($rule->check) : '').')',
+            )).']'.($rule->check instanceof Closure ? ', unless: '.ClosureSource::of($rule->check, $spec->closures) : '').')',
         };
     }
 

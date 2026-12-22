@@ -67,6 +67,11 @@ final class Spec
     public array $rules = [];
 
     /**
+     * @var list<\Closure>
+     */
+    public array $closures = [];
+
+    /**
      * @var array<string, Fairness>
      */
     public array $fairness = [];
@@ -93,6 +98,17 @@ final class Spec
     public function isRefusal(\Throwable $e): bool
     {
         return array_any($this->mayThrow, fn (string $class): bool => $e instanceof $class);
+    }
+
+    public function add(Rule $rule): void
+    {
+        $this->rules[] = $rule;
+
+        foreach ([$rule->when, $rule->check] as $closure) {
+            if ($closure instanceof \Closure) {
+                $this->closures[] = $closure;
+            }
+        }
     }
 
     public function hasRule(RuleKind $kind): bool

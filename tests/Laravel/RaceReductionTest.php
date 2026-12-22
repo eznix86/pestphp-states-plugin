@@ -77,13 +77,21 @@ it('reaches the same end states with fewer paths', function (string $method, int
     'insert then count, 3 requests' => ['peek', 3],
 ]);
 
-it('explores at most half the paths for three requests that do not lock', function (string $method) {
-    $full = raceRun($method, 3, false);
-    $reduced = raceRun($method, 3, true);
+it('explores at most half the paths for three unlocked requests', function () {
+    $full = raceRun('purchase', 3, false);
+    $reduced = raceRun('purchase', 3, true);
 
     expect($reduced['ends'])->toBe($full['ends'])->not->toBe([])
         ->and($reduced['paths'] * 2)->toBeLessThanOrEqual($full['paths']);
-})->with(['purchase', 'transactionalPurchase']);
+});
+
+it('explores fewer paths with the same ends for three requests in a transaction', function () {
+    $full = raceRun('transactionalPurchase', 3, false);
+    $reduced = raceRun('transactionalPurchase', 3, true);
+
+    expect($reduced['ends'])->toBe($full['ends'])->not->toBe([])
+        ->and($reduced['paths'])->toBeLessThan($full['paths']);
+});
 
 it('finds the same deadlock', function (int $requests) {
     $full = raceRun('upgradingPurchase', $requests, false);

@@ -37,6 +37,11 @@ final class RetryJob
         $this->status = 'queued';
     }
 
+    public function isQueued(): bool
+    {
+        return $this->status === 'queued';
+    }
+
     public function isFinished(): bool
     {
         return in_array($this->status, ['done', 'gaveUp'], true);

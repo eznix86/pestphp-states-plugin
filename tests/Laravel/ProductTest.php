@@ -75,6 +75,21 @@ it('keeps a request away from a row another request locked until that request co
     ]);
 });
 
+it('hands a released row to the request that waited first, even when a later one is scripted before it', function () {
+    $message = explorationFailure(fn () => replay(Product::factory()->stocked(3))
+        ->mayThrow(OutOfStock::class)
+        ->call('readThenLockedPurchase')->concurrently(3)->interleave([1, 1, 3, 2, 1, 1, 1, 2, 2, 2, 3, 3, 3])
+        ->toNever(fn (Product $product) => true));
+
+    $lines = array_values(array_filter(array_map('trim', explode("\n", $message)), fn (string $line): bool => str_starts_with($line, '#')));
+
+    expect(array_values(array_filter($lines, fn (string $line): bool => str_ends_with($line, 'for update'))))->toBe([
+        '#1  select * from products where products.id = 1 limit 1 for update',
+        '#3  select * from products where products.id = 1 limit 1 for update',
+        '#2  select * from products where products.id = 1 limit 1 for update',
+    ]);
+});
+
 it('replays the order of the queries it is given', function () {
     $message = explorationFailure(fn () => replay(Product::factory()->stocked(1))
         ->mayThrow(OutOfStock::class)

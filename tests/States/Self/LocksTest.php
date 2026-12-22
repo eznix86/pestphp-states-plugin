@@ -43,3 +43,14 @@ it('frees every lock in the end once a request holds one', function () {
         ->whenever(fn (LockTable $table) => $table->blocksOthers())
         ->toEventually(fn (LockTable $table) => ! $table->blocksOthers());
 });
+
+it('gives a waiting request its lock in the end', function () {
+    expect(LockTable::class)
+        ->canReceive('acquire')->with([1, 2], ['a'], ['shared', 'exclusive'])
+        ->canReceive('commit')->with([2])
+        ->canReceive('rollback')->with([2])
+        ->maxSteps(8)
+        ->fairly('acquire', 'commit', 'rollback')
+        ->whenever(fn (LockTable $table) => $table->isWaiting(1))
+        ->toEventually(fn (LockTable $table) => $table->holds(1));
+});

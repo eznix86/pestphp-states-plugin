@@ -68,7 +68,7 @@ trait SpecSetters
 
     public function toEndUp(Closure $check): self
     {
-        $this->spec->rules[] = new Rule(RuleKind::EndUp, $check, $this->pendingWhen);
+        $this->spec->add(new Rule(RuleKind::EndUp, $check, $this->pendingWhen));
         $this->pendingWhen = null;
 
         return $this;
@@ -76,7 +76,7 @@ trait SpecSetters
 
     public function toEventually(Closure $check): self
     {
-        $this->spec->rules[] = new Rule(RuleKind::Eventually, $check, $this->pendingWhen);
+        $this->spec->add(new Rule(RuleKind::Eventually, $check, $this->pendingWhen));
         $this->pendingWhen = null;
 
         return $this;
@@ -98,7 +98,7 @@ trait SpecSetters
             throw new LogicException(sprintf('whenever() takes toEndUp() or toEventually(), not %s().', $kind->value));
         }
 
-        $this->spec->rules[] = new Rule($kind, $check);
+        $this->spec->add(new Rule($kind, $check));
 
         return $this;
     }

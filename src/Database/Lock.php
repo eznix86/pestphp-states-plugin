@@ -12,6 +12,11 @@ final readonly class Lock
         public bool $exclusive,
     ) {}
 
+    public function equals(self $other): bool
+    {
+        return $this->table === $other->table && $this->rows === $other->rows && $this->exclusive === $other->exclusive;
+    }
+
     public function conflictsWith(self $other): bool
     {
         return $this->table === $other->table

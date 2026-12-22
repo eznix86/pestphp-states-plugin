@@ -43,7 +43,7 @@ final class Trace
             $lines[] = '';
         }
 
-        $lines[] = '  '.self::explanation($failure, $result);
+        $lines[] = '  '.self::explanation($spec, $failure, $result);
 
         if ($hint !== null) {
             $lines[] = '  Hint: '.$hint;
@@ -253,10 +253,10 @@ final class Trace
         return self::relative((string) $reflection->getFileName()).':'.$reflection->getStartLine().'   '.$method.'()';
     }
 
-    private static function explanation(Failure $failure, Result $result): string
+    private static function explanation(Spec $spec, Failure $failure, Result $result): string
     {
         $rule = $failure->rule instanceof Rule && $failure->rule->check instanceof \Closure
-            ? ClosureSource::of($failure->rule->check)
+            ? ClosureSource::of($failure->rule->check, $spec->closures)
             : '';
 
         return match ($failure->kind) {
@@ -276,16 +276,16 @@ final class Trace
             FailureKind::Deadlocked => 'Every running request waits for a row that another one holds, so none can continue.',
             FailureKind::CountsUnreachable => self::unreachable($failure),
             FailureKind::Uncovered => implode("\n  ", [...$failure->notes, 'strict() fails the test on these notes. Remove the unused calls and outcomes, or remove strict().']),
-            FailureKind::LivenessBroken => self::unmet($failure, $rule),
+            FailureKind::LivenessBroken => self::unmet($spec, $failure, $rule),
             FailureKind::Undecided => self::undecided($failure, $rule, $result),
         };
     }
 
-    private static function unmet(Failure $failure, string $rule): string
+    private static function unmet(Spec $spec, Failure $failure, string $rule): string
     {
         $kind = $failure->rule?->kind;
         $source = $kind?->value.'('.$rule.')';
-        $trigger = $failure->rule?->when instanceof \Closure ? 'whenever('.ClosureSource::of($failure->rule->when).')->' : '';
+        $trigger = $failure->rule?->when instanceof \Closure ? 'whenever('.ClosureSource::of($failure->rule->when, $spec->closures).')->' : '';
 
         $meaning = match ($kind) {
             RuleKind::AlwaysEventually => 'stops being true for good',

@@ -94,3 +94,40 @@ it('fails a replay whose step is refused', function () {
     expect(fn () => replay(Order::class)->mayThrow(NotAllowed::class)->call('pay')->call('pay')->thenRepeats()->toEventually(fn (Order $order) => false))
         ->toThrow(ExpectationFailedException::class, 'call refused');
 });
+
+function leadsToRetry(): Closure
+{
+    return fn () => expect(RetryJob::class)
+        ->with(maxAttempts: null)
+        ->fake(Api::class, fn ($fake) => $fake->shouldReceive('call')->mayReturn('ok', new BusyException))
+        ->canReceive('run')
+        ->canReceive('wake')
+        ->mayThrow(NotAllowed::class)
+        ->maxSteps(20)
+        ->fairly('run', 'wake')
+        ->whenever(fn (RetryJob $job) => $job->isQueued())->toEventually(fn (RetryJob $job) => $job->isFinished());
+}
+
+it('names both closures of a one-line whenever and toEventually in the failure', function () {
+    expect(explorationFailure(leadsToRetry()))
+        ->toContain('whenever(fn (RetryJob $job) => $job->isQueued())->toEventually(fn (RetryJob $job) => $job->isFinished()) never becomes true on this path.');
+});
+
+it('writes both closures of a one-line whenever and toEventually into the replay, and the replay passes on fixed code', function () {
+    Settings::$writeReplays = true;
+    explorationFailure(leadsToRetry());
+    $file = glob(Support::replayFolder().'/*.php')[0];
+
+    expect((string) file_get_contents($file))
+        ->toContain('->whenever(fn (RetryJob $job) => $job->isQueued())->toEventually(fn (RetryJob $job) => $job->isFinished());');
+
+    [$red, $output] = Support::pest([$file]);
+
+    expect($red)->toBeGreaterThan(0)->and($output)->toContain('then repeats forever:');
+
+    file_put_contents($file, preg_replace('/maxAttempts: \w+/', 'maxAttempts: 3', (string) file_get_contents($file)));
+
+    [$green] = Support::pest([$file]);
+
+    expect($green)->toBe(0);
+});

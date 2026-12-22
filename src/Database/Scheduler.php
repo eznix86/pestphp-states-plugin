@@ -325,8 +325,13 @@ final class Scheduler
     private function blocked(int $id): bool
     {
         $lock = $this->pending[$id]->lock();
+        $blocked = $lock instanceof Lock && $this->locks->blocks($id, $lock);
 
-        return $lock instanceof Lock && $this->locks->blocks($id, $lock);
+        if ($blocked && $this->simulation instanceof Simulation) {
+            $this->locks->wait($id, $lock);
+        }
+
+        return $blocked;
     }
 
     private function resume(int $id): bool
@@ -339,6 +344,8 @@ final class Scheduler
 
         if ($holding) {
             $this->locks->hold($id, $lock);
+        } elseif ($lock instanceof Lock) {
+            $this->locks->forget($id, $lock);
         }
 
         $logged = count($this->step->queries);

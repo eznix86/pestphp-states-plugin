@@ -157,7 +157,7 @@ final class Replay
 
     public function toNever(Closure $check): self
     {
-        $this->spec->rules[] = new Rule(RuleKind::Never, $check);
+        $this->spec->add(new Rule(RuleKind::Never, $check));
 
         return $this;
     }
@@ -167,7 +167,7 @@ final class Replay
      */
     public function toNeverStall(array $candidates = [], ?Closure $unless = null): self
     {
-        $this->spec->rules[] = new Rule(RuleKind::Stall, $unless);
+        $this->spec->add(new Rule(RuleKind::Stall, $unless));
 
         foreach ($candidates as [$method, $arguments]) {
             $this->probes[] = $method === 'job' ? $this->jobEntry($arguments[0] ?? null, $arguments[1] ?? 0) : $this->entry($method, $arguments);

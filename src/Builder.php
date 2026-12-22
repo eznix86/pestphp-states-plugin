@@ -232,14 +232,14 @@ final class Builder
 
     public function toNever(Closure $check, bool $negated = false): self
     {
-        $this->spec->rules[] = new Rule(RuleKind::Never, $check, negated: $negated);
+        $this->spec->add(new Rule(RuleKind::Never, $check, negated: $negated));
 
         return $this;
     }
 
     public function toNeverStall(?Closure $unless = null): self
     {
-        $this->spec->rules[] = new Rule(RuleKind::Stall, $unless);
+        $this->spec->add(new Rule(RuleKind::Stall, $unless));
 
         return $this;
     }

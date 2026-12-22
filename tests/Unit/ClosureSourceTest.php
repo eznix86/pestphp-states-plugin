@@ -35,3 +35,18 @@ it('copies a multi-line arrow function up to the closing parenthesis of the call
 
     expect(ClosureSource::of($closure))->toBe("fn (int \$n) => \$n > 1\n        && \$n < 5");
 });
+
+it('tells apart two closures with the same parameters on one line by the order they were registered', function () {
+    [$first, $second] = [fn (int $n) => $n > 1, fn (int $n) => $n < 5];
+
+    expect(ClosureSource::of($first, [$first, $second]))->toBe('fn (int $n) => $n > 1')
+        ->and(ClosureSource::of($second, [$first, $second]))->toBe('fn (int $n) => $n < 5')
+        ->and(ClosureSource::of($second, [$second, $first]))->toBe('fn (int $n) => $n > 1');
+});
+
+it('counts only the closures of the same line and parameters before it', function () {
+    $other = fn (string $s) => $s;
+    [$first, $second] = [fn (int $n) => $n > 1, fn (int $n) => $n < 5];
+
+    expect(ClosureSource::of($second, [$other, $first, $second]))->toBe('fn (int $n) => $n < 5');
+});
