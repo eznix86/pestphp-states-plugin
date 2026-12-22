@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Eznix86\PestStates\Store\Scope;
 use Eznix86\PestStates\Store\SharedState;
+use Eznix86\PestStates\Tests\Fixtures\Holder;
 use Eznix86\PestStates\Tests\Fixtures\Registry;
 use Illuminate\Container\Container;
 
@@ -95,4 +96,17 @@ it('reports the shared state it was given', function () {
     Registry::$count = 0;
 
     expect($after)->not->toBe($before)->and($scope->shared())->toBe($before);
+});
+
+it('gives every request its own nested objects of a given singleton that cannot be serialized', function () {
+    $app = new Container;
+    $scope = scoped($app, ['holder' => new Holder]);
+
+    $scope->enter(1);
+    $app->make('holder')->bump();
+    $scope->enter(2);
+    $two = $app->make('holder')->counter->count();
+    $scope->leave();
+
+    expect($two)->toBe(0);
 });

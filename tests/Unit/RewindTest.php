@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Eznix86\PestStates\Store\Rewind;
 use Eznix86\PestStates\Tests\Fixtures\Counter;
+use Eznix86\PestStates\Tests\Fixtures\Holder;
 use Eznix86\PestStates\Tests\Fixtures\Roster;
 use Illuminate\Support\Collection;
 
@@ -90,4 +91,18 @@ it('puts back the properties of an object of a vendor package without copying wh
     $rewind->restore();
 
     expect($collection->all())->toHaveCount(1)->and($collection->all()[0])->toBe($item);
+});
+
+it('puts back the nested objects of a property that cannot be serialized', function () {
+    $owner = new class
+    {
+        public ?Holder $holder = null;
+    };
+    $owner->holder = new Holder;
+    $rewind = new Rewind([$owner]);
+
+    $owner->holder->bump();
+    $rewind->restore();
+
+    expect($owner->holder->counter->count())->toBe(0);
 });

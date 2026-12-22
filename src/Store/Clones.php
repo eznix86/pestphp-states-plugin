@@ -16,36 +16,32 @@ final class Clones
 {
     public static function of(object $object): object
     {
-        $copy = self::value($object);
-
-        return is_object($copy) && $copy !== $object ? $copy : clone $object;
+        return self::deep($object);
     }
 
     public static function deep(object $object): object
     {
-        try {
-            $copy = unserialize(serialize($object));
-
-            if (is_object($copy)) {
-                return $copy;
-            }
-        } catch (Throwable) {
-        }
-
-        /** @var SplObjectStorage<object, object> $seen */
-        $seen = new SplObjectStorage;
-        $copy = self::walk($object, $seen, true);
+        $copy = self::copy($object, true);
 
         return is_object($copy) ? $copy : throw new LogicException(sprintf('[%s] cannot be copied for the state before a step.', $object::class));
     }
 
     public static function value(mixed $value): mixed
     {
+        return self::copy($value, false);
+    }
+
+    private static function copy(mixed $value, bool $top): mixed
+    {
         try {
             return unserialize(serialize($value));
         } catch (Throwable) {
-            return $value;
         }
+
+        /** @var SplObjectStorage<object, object> $seen */
+        $seen = new SplObjectStorage;
+
+        return self::walk($value, $seen, $top);
     }
 
     /**

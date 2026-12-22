@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use Eznix86\PestStates\Store\Statics;
 use Eznix86\PestStates\Tests\Fixtures\Entrance;
+use Eznix86\PestStates\Tests\Fixtures\Holder;
+use Eznix86\PestStates\Tests\Fixtures\Pocket;
 use Illuminate\Support\Str;
 
 it('puts the statics of your code back to what they were when it saved them', function () {
@@ -53,4 +55,16 @@ it('finds the statics of a class declared after the first look', function () {
     $class::$n = 6;
 
     expect(Statics::values())->toHaveKey($class)->not->toHaveKey('Evaled'.$class);
+});
+
+it('puts back the nested objects of a static that cannot be serialized', function () {
+    Pocket::$held = new Holder;
+    $saved = Statics::save();
+
+    Pocket::$held->bump();
+    $saved->restore();
+    $count = Pocket::$held->counter->count();
+    Pocket::$held = null;
+
+    expect($count)->toBe(0);
 });
