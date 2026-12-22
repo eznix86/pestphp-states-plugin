@@ -26,5 +26,7 @@ final readonly class Failure
         public array $exactCalls = [],
         public ?int $maxSteps = null,
         public array $notes = [],
+        public ?int $loop = null,
+        public ?string $advice = null,
     ) {}
 }

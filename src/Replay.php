@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Eznix86\PestStates;
 
 use Closure;
+use Eznix86\PestStates\Liveness\Holds;
+use Eznix86\PestStates\Liveness\Observed;
+use Eznix86\PestStates\Liveness\Property;
 use Eznix86\PestStates\Report\Trace;
 use Eznix86\PestStates\Result\Attempt;
 use Eznix86\PestStates\Result\Failure;
@@ -12,6 +15,7 @@ use Eznix86\PestStates\Result\FailureKind;
 use Eznix86\PestStates\Result\Outcome;
 use Eznix86\PestStates\Result\Result;
 use Eznix86\PestStates\Result\Status;
+use Eznix86\PestStates\Result\Step;
 use Eznix86\PestStates\Spec\CallSpec;
 use Eznix86\PestStates\Spec\FakeMethod;
 use Eznix86\PestStates\Spec\FakeSpec;
@@ -44,6 +48,8 @@ final class Replay
      * @var array<string, list<mixed>>
      */
     private array $outcomes = [];
+
+    private ?int $loop = null;
 
     private bool $armed = true;
 
@@ -142,6 +148,13 @@ final class Replay
         return $this;
     }
 
+    public function thenRepeats(): self
+    {
+        $this->loop = count($this->script);
+
+        return $this;
+    }
+
     public function toNever(Closure $check): self
     {
         $this->spec->rules[] = new Rule(RuleKind::Never, $check);
@@ -186,6 +199,12 @@ final class Replay
             $this->spec->calls[] = $callSpec;
         }
 
+        if ($this->spec->liveness() !== [] || $this->loop !== null) {
+            $this->lasso($scripted);
+
+            return;
+        }
+
         $attempt = $this->follow(count($this->script), $scripted);
 
         if ($attempt->failure instanceof Failure) {
@@ -213,6 +232,65 @@ final class Replay
         }
 
         $this->fail(new Failure(FailureKind::Stalled, $attempt->steps, new Rule(RuleKind::Stall), stalledCalls: $this->probes));
+    }
+
+    /**
+     * @param  list<int|array{class: string, position: int}>  $scripted
+     */
+    private function lasso(array $scripted): void
+    {
+        if ($this->spec->liveness() === [] || $this->loop === null) {
+            throw new LogicException('A liveness rule in a replay needs thenRepeats() before it, and thenRepeats() needs a liveness rule.');
+        }
+
+        $observed = [];
+        $steps = [];
+
+        foreach (range(0, count($scripted)) as $length) {
+            $outcome = $this->play($length + 1, $this->scripted(array_slice($scripted, 0, $length)));
+
+            if ($outcome->status === Status::Refused) {
+                $this->fail(new Failure(FailureKind::Refused, $outcome->steps));
+            }
+
+            if ($outcome->failure instanceof Failure) {
+                $this->fail($outcome->failure);
+            }
+
+            $steps = $outcome->steps;
+            $observed[] = $outcome->observed ?? throw new LogicException('A liveness replay could not read its states.');
+        }
+
+        $attempt = new Attempt($this->unmet($observed, $steps), $steps);
+
+        if ($attempt->failure instanceof Failure) {
+            $this->fail($attempt->failure);
+        }
+
+        Assert::assertNull($attempt->failure);
+    }
+
+    /**
+     * @param  list<Observed>  $observed
+     * @param  list<Step>  $steps
+     */
+    private function unmet(array $observed, array $steps): ?Failure
+    {
+        $loop = $this->loop ?? 0;
+
+        if ($observed[$loop]->state !== $observed[count($this->script)]->state) {
+            return null;
+        }
+
+        foreach ($this->spec->liveness() as $index => $rule) {
+            $states = array_map(fn (Observed $state): Holds => $state->holds[$index], $observed);
+
+            if ((new Property($index, $rule))->violatedBy($states, $loop)) {
+                return new Failure(FailureKind::LivenessBroken, $steps, $rule, loop: $loop);
+            }
+        }
+
+        return null;
     }
 
     /**

@@ -57,6 +57,11 @@ final class LockTable
         unset($this->granted[$request]);
     }
 
+    public function blocksOthers(): bool
+    {
+        return $this->locks->blocks(self::PROBE, new Lock('items', 'a', true)) || $this->locks->blocks(self::PROBE, new Lock('items', 'b', true));
+    }
+
     public function exclusiveHolders(string $row): int
     {
         return count(array_filter($this->granted, fn (array $locks): bool => isset($locks[$row.':exclusive'])));

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Eznix86\PestStates\Result;
 
+use Eznix86\PestStates\Liveness\Observed;
+
 final readonly class Outcome
 {
     /**
@@ -21,5 +23,6 @@ final readonly class Outcome
         public string $fingerprint = '',
         public ?Failure $failure = null,
         public bool $cut = false,
+        public ?Observed $observed = null,
     ) {}
 }

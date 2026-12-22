@@ -18,7 +18,7 @@ final class ReplayWriter
 {
     public function write(Spec $spec, Failure $failure): ?string
     {
-        if ($failure->steps === [] || $failure->kind === FailureKind::BugNotFound || $spec->testFile === '') {
+        if (($failure->steps === [] && $failure->loop === null) || $failure->kind === FailureKind::BugNotFound || $spec->testFile === '') {
             return null;
         }
 
@@ -80,13 +80,21 @@ final class ReplayWriter
             $lines[] = '->mayThrow('.implode(', ', array_map(fn (string $class): string => '\\'.$class.'::class', $spec->mayThrow)).')';
         }
 
-        foreach ($failure->steps as $step) {
+        foreach ($failure->steps as $index => $step) {
+            if ($index === $failure->loop) {
+                $lines[] = '->thenRepeats()';
+            }
+
             $lines[] = ($step->job === null
                 ? '->call('.implode(', ', [var_export($step->method, true), ...array_map(Export::value(...), $step->arguments)]).')'
                 : '->runJob('.(class_exists($step->job) ? '\\'.$step->job.'::class' : var_export($step->job, true)).($step->position > 0 ? ', '.$step->position : '').')')
                 .($step->times > 1 ? '->concurrently('.$step->times.')' : '')
                 .($step->times > 1 || $spec->mayCrash ? '->interleave(['.implode(', ', $step->schedule).'], ['.implode(', ', array_map(fn (string $kind): string => var_export($kind, true), $step->kinds)).'])' : '')
                 .($step->time === null ? '' : '->at('.var_export($step->time, true).')');
+        }
+
+        if ($failure->loop === count($failure->steps)) {
+            $lines[] = '->thenRepeats()';
         }
 
         if ($failure->rule instanceof Rule) {
@@ -122,6 +130,9 @@ final class ReplayWriter
         return match ($rule->kind) {
             RuleKind::Never => '->toNever('.$source($rule->check).')',
             RuleKind::EndUp => ($rule->when instanceof Closure ? '->whenever('.$source($rule->when).')' : '').'->toEndUp('.$source($rule->check).')',
+            RuleKind::Eventually => ($rule->when instanceof Closure ? '->whenever('.$source($rule->when).')' : '').'->toEventually('.$source($rule->check).')',
+            RuleKind::AlwaysEventually => '->toAlwaysEventually('.$source($rule->check).')',
+            RuleKind::EventuallyAlways => '->toEventuallyAlways('.$source($rule->check).')',
             RuleKind::Stall => '->toNeverStall(['.implode(', ', array_map(
                 fn (array $call): string => '['.var_export($call['method'], true).', '.Export::array($call['arguments']).']',
                 $failure->stalledCalls,

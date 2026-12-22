@@ -111,6 +111,11 @@ final class QueueBench
         (new JobRunner(app(), $this->queue))->run($entry, new Step('job', []));
     }
 
+    public function hasPendingJob(): bool
+    {
+        return $this->queue->jobs() !== [];
+    }
+
     public function ranTwice(): bool
     {
         return $this->log->ranTwice();

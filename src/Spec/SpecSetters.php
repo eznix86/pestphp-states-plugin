@@ -74,9 +74,38 @@ trait SpecSetters
         return $this;
     }
 
+    public function toEventually(Closure $check): self
+    {
+        $this->spec->rules[] = new Rule(RuleKind::Eventually, $check, $this->pendingWhen);
+        $this->pendingWhen = null;
+
+        return $this;
+    }
+
+    public function toAlwaysEventually(Closure $check): self
+    {
+        return $this->unconditional(RuleKind::AlwaysEventually, $check);
+    }
+
+    public function toEventuallyAlways(Closure $check): self
+    {
+        return $this->unconditional(RuleKind::EventuallyAlways, $check);
+    }
+
+    private function unconditional(RuleKind $kind, Closure $check): self
+    {
+        if ($this->pendingWhen instanceof Closure) {
+            throw new LogicException(sprintf('whenever() takes toEndUp() or toEventually(), not %s().', $kind->value));
+        }
+
+        $this->spec->rules[] = new Rule($kind, $check);
+
+        return $this;
+    }
+
     private function danglingWhen(): ?LogicException
     {
-        return $this->pendingWhen instanceof Closure ? new LogicException('whenever() must be followed by toEndUp().') : null;
+        return $this->pendingWhen instanceof Closure ? new LogicException('whenever() must be followed by toEndUp() or toEventually().') : null;
     }
 
     private function assertNoDanglingWhen(): void

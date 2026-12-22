@@ -66,6 +66,11 @@ final class Spec
      */
     public array $rules = [];
 
+    /**
+     * @var array<string, Fairness>
+     */
+    public array $fairness = [];
+
     public string $testFile = '';
 
     public string $testName = '';
@@ -93,6 +98,14 @@ final class Spec
     public function hasRule(RuleKind $kind): bool
     {
         return $this->firstRule($kind) instanceof Rule;
+    }
+
+    /**
+     * @return array<int, Rule>
+     */
+    public function liveness(): array
+    {
+        return array_filter($this->rules, fn (Rule $rule): bool => $rule->isLiveness());
     }
 
     public function firstRule(RuleKind $kind): ?Rule

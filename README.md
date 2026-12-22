@@ -40,6 +40,7 @@ Saved replay: tests/States/Replays/CheckoutNeverChargesTwiceTest.php
 - [Installation](#installation)
 - [Writing a state test](#writing-a-state-test)
 - [Rules](#rules)
+- [Liveness](#liveness)
 - [Outside services](#outside-services)
 - [Races](#races)
 - [Crashes](#crashes)
@@ -144,9 +145,96 @@ For Eloquent subjects, the subject's table is the state. Add other tables, and l
 ->not->toNever(fn (Wallet $w) => $w->balance() < 0)
 ```
 
+The examples use an order that goes pending, then paid, then shipped.
+
+| Method | What it means | Fails when | Example |
+|--------|---------------|------------|---------|
+| `toNever(c)` | `c` is never true, on any path. | A path reaches a state where `c` is true. | An order is never shipped before it is paid. |
+| `toEndUp(c)` | Every path that stops ends with `c` true. | A path stops with `c` false. | Every order ends paid or cancelled. |
+| `whenever(p)->toEndUp(q)` | Once `p` is true, every path that stops ends with `q` true. | A path reaches `p`, then stops with `q` false. | A paid order ends shipped. |
+| `toNeverStall(unless: c)` | There is always a next call, except where `c` is true. | A path reaches a state with no allowed call, and `c` is false. | Only a cancelled order may have nothing left to do. |
+| `toEventually(c)` | On every path, `c` becomes true at some point. | A path stops or loops forever before `c` is true. | The order is shipped in the end. |
+| `whenever(p)->toEventually(q)` | Each time `p` is true, `q` becomes true later. | A path reaches `p`, then never reaches `q`. | Every paid order is shipped later. |
+| `toAlwaysEventually(c)` | `c` keeps becoming true again, with no end. | A path reaches a point after which `c` is never true again. | The shop can take a new order again and again. |
+| `toEventuallyAlways(c)` | `c` becomes true, then stays true for good. | A path never settles with `c` true. | The order ends up shipped and stays shipped. |
+| `fairly('m')` | Assumes `m` is called in the end, while it stays possible. | Never by itself. Without it, `toEventually` fails when `m` is simply never called. | The customer can always pay, so they pay in the end. |
+| `stronglyFairly('m')` | Like `fairly`, for a call that is possible only now and then. | Never by itself. Use it when `fairly` is not enough. | Paying works only while the gateway is up, and the customer still pays in the end. |
+| `->not->toNever(c)` | The bug must exist: some path reaches `c`. | No path reaches `c`. | Prove the old code can ship an unpaid order. |
+
+Liveness rules need a complete run. On a bounded run they fail and say why.
+
 You can chain several rules. They are all checked in one exploration.
 
 A path ends when no call is allowed, or when `maxSteps` cuts it in a new state. A path that returns to a state already seen is not an end.
+
+## Liveness
+
+`toNever()` checks that a bad thing never happens. A liveness rule checks that a good thing does happen. A subject can break no rule and still never finish: a retry that loops, a lock that one client never gets, an order that nobody pays.
+
+The table in [Rules](#rules) explains each liveness rule and each fairness call.
+
+```php
+// the condition becomes true at some point on every path
+->toEventually(fn (Order $o) => $o->isPaid())
+
+// once the first is true, the second becomes true then or later
+->whenever(fn (Order $o) => $o->isPlaced())->toEventually(fn (Order $o) => $o->isPaid())
+
+// the condition keeps coming back, whatever happens
+->toAlwaysEventually(fn (Lock $l) => $l->isFree())
+
+// the condition becomes true and then stays true
+->toEventuallyAlways(fn (Job $j) => $j->isFinished())
+```
+
+`toEndUp()` looks at the last state of paths that stop. `toEventually()` also looks at paths that never stop, so it finds loops. Use `toEndUp()` for the end state, and `toEventually()` for "this must happen".
+
+### Fairness
+
+A system may simply stop, so without help `toEventually()` fails on every test: nothing forces the next call. Say which calls are guaranteed to happen:
+
+```php
+->fairly('pay', 'release')    // if the call stays possible, it happens
+->stronglyFairly('grant')     // if the call is possible again and again, it happens
+```
+
+`fairly()` fits a call that stays possible until someone takes it. `stronglyFairly()` fits a call that is possible only now and then, such as a lock that is free only between two other clients. Each value of a call counts as its own step: `grant(0)` and `grant(1)` are separate. Name the calls from `canReceive()`, or `runJob` for queued jobs.
+
+```php
+it('serves the waiting client', function () {
+    expect(QueueLock::class)
+        ->with(fifo: false)
+        ->canReceive('request')->with([0, 1])
+        ->canReceive('grant')->with([0, 1])
+        ->canReceive('release')->with([0, 1])
+        ->mayThrow(NotAllowed::class)
+        ->fairly('request', 'release')
+        ->toEventually(fn (QueueLock $l) => $l->served(0));
+});
+```
+
+```
+toEventually not met, after 2 steps, then 3 steps repeat · 21 states
+
+  new QueueLock(fifo: false)
+  1  request(1)  state: ['waiting', 'waiting'], queue: [0, 1]
+  2  grant(1)    state: ['waiting', 'holding'], served: [false, true], queue: [0], holder: 1
+  then repeats forever:
+  3  release(1)  state: ['waiting', 'idle'], holder: null
+  4  request(1)  state: ['waiting', 'waiting'], queue: [0, 1]
+  5  grant(1)    state: ['waiting', 'holding'], queue: [0], holder: 1
+
+toEventually(fn (QueueLock $l) => $l->served(0)) never becomes true on this path.
+grant(0) is possible at some steps of this loop but never taken: declare stronglyFairly('grant') if it is guaranteed to happen whenever it keeps being possible.
+```
+
+The report is a shortest path to a loop. The steps after "then repeats forever:" run again and again, and every `fairly()` and `stronglyFairly()` rule still holds in them. When the fault is only that nothing forces a step, the loop is empty and the message says `add fairly(...) if the steps are guaranteed to happen`.
+
+A replay of a loop has `thenRepeats()` before the steps that repeat. It fails while those steps bring the subject back to the same state with the condition still false.
+
+### Complete runs only
+
+A liveness rule needs every state. If `maxSteps` cuts the run, or the run is random, the rule cannot pass: the test fails and says it cannot be decided. Raise `maxSteps()`, or run without `--random`. A loop found in a cut run is still reported, because a loop that exists is a bug in any run.
 
 ## Outside services
 
@@ -284,7 +372,7 @@ Each walk makes up to `maxSteps` calls, with random values, outcomes and query o
 Random run: repeat it with --random --seed=42
 ```
 
-The same seed walks the same paths. A random run can miss a bug, and its path is not always the shortest. It does not check `toNeverStall()`.
+The same seed walks the same paths. A random run can miss a bug, and its path is not always the shortest. It does not check `toNeverStall()` or liveness rules.
 
 ## Mutation testing
 
@@ -338,6 +426,7 @@ A passing test shows the size of its exploration:
 - **Only what you list.** Only the calls, values and outcomes you list are explored. `complete` is true for those.
 - **Your rules are the check.** A rule you did not write is never checked. Coverage notes show what the rules never reached.
 - **Cost.** Time grows with the number of paths. Keep `maxSteps` small, give few values, or use `--random`.
+- **Liveness.** A race is one step. A call that leaves the state unchanged still counts as taken, so a retry that changes nothing is a loop. Liveness rules need a complete run.
 - **Simulated races.** Without `onConnection()`, requests see only committed rows (read committed). They do not model repeatable read, gap locks or snapshot errors. Use `onConnection()` for those.
 
 Out of scope: several servers, external caches, and Redis locks that expire.

@@ -32,3 +32,14 @@ it('offers a blocked request again as soon as the holder is gone', function () {
     lockTable()()
         ->toNever(fn (LockTable $table) => $table->refusedWithoutCause());
 });
+
+it('frees every lock in the end once a request holds one', function () {
+    expect(LockTable::class)
+        ->canReceive('acquire')->with([1], ['a', 'b'], ['shared', 'exclusive'])
+        ->canReceive('commit')->with([1])
+        ->canReceive('rollback')->with([1])
+        ->maxSteps(8)
+        ->fairly('commit', 'rollback')
+        ->whenever(fn (LockTable $table) => $table->blocksOthers())
+        ->toEventually(fn (LockTable $table) => ! $table->blocksOthers());
+});

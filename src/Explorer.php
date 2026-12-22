@@ -7,6 +7,12 @@ namespace Eznix86\PestStates;
 use Closure;
 use Eznix86\PestStates\Database\Deadlock;
 use Eznix86\PestStates\Database\Pruned;
+use Eznix86\PestStates\Liveness\Action;
+use Eznix86\PestStates\Liveness\Checker;
+use Eznix86\PestStates\Liveness\Edge;
+use Eznix86\PestStates\Liveness\Graph;
+use Eznix86\PestStates\Liveness\Lasso;
+use Eznix86\PestStates\Liveness\Observed;
 use Eznix86\PestStates\Result\Failure;
 use Eznix86\PestStates\Result\FailureKind;
 use Eznix86\PestStates\Result\Outcome;
@@ -95,7 +101,7 @@ final class Explorer
 
                 $failure = $capped && ($this->walks instanceof Walks ? $cut : isset($this->seen[$fingerprint])) ? null : $this->rules->end($steps, $triggered);
 
-                return $this->outcome($failure instanceof Failure ? Status::Failed : Status::PathEnd, $run, $steps, fingerprint: $fingerprint, failure: $failure, cut: $cut);
+                return $this->outcome($failure instanceof Failure ? Status::Failed : Status::PathEnd, $run, $steps, fingerprint: $fingerprint, failure: $failure, cut: $cut, observed: $this->observed([], $counts, $triggered));
             }
 
             if ($run->exhausted()) {
@@ -109,6 +115,7 @@ final class Explorer
                     fingerprint: $this->fingerprintOf($counts, $triggered),
                     failure: $failure,
                     cut: $this->trimmed($counts, count($steps)),
+                    observed: $this->observed($available, $counts, $triggered),
                 );
             }
 
@@ -182,7 +189,7 @@ final class Explorer
             }
         }
 
-        $failure = $this->unreachable() ?? $this->rules->missingBug();
+        $failure = $this->unreachable() ?? $this->rules->missingBug() ?? $this->unlive(null, false);
 
         return new Result($failure, $done, $depth, microtime(true) - $started, paths: $done, seed: $walks->seed, notes: $failure instanceof Failure ? [] : $this->coverage->notes($this->walks instanceof Walks));
     }
@@ -194,6 +201,7 @@ final class Explorer
         $queue->insert(new Item([]), [0, 0]);
 
         $nodes = [];
+        $graph = $this->rules->watchesLiveness() && ! $this->walks instanceof Walks ? new Graph : null;
         $frontier = [];
         $bounded = false;
         $paths = 0;
@@ -220,6 +228,10 @@ final class Explorer
 
             if ($outcome->cut && $outcome->status !== Status::Boundary) {
                 $frontier[$outcome->fingerprint] = true;
+            }
+
+            if ($graph instanceof Graph && $outcome->observed instanceof Observed) {
+                $this->extend($graph, $item, $outcome, $outcome->observed);
             }
 
             if ($outcome->status === Status::Boundary && ! isset($this->seen[$outcome->fingerprint])) {
@@ -262,9 +274,54 @@ final class Explorer
         }
 
         $complete = ! $bounded && array_diff_key($frontier, $this->seen) === [];
-        $failure = $this->unreachable() ?? $this->rules->missingBug();
+        $failure = $this->unreachable() ?? $this->rules->missingBug() ?? $this->unlive($graph, $complete);
 
         return new Result($failure, count($this->seen), $depth, microtime(true) - $started, $complete, $paths, notes: $failure instanceof Failure ? [] : $this->coverage->notes($this->walks instanceof Walks));
+    }
+
+    private function extend(Graph $graph, Item $item, Outcome $outcome, Observed $observed): void
+    {
+        $registers = $outcome->status === Status::Boundary || ! $outcome->cut;
+
+        if ($registers && ! $graph->has($observed->state)) {
+            $graph->add(implode(',', $outcome->taken), $outcome->taken, $observed);
+        }
+
+        if ($item->node === null) {
+            if ($registers) {
+                $graph->begin($observed->state);
+            }
+
+            return;
+        }
+
+        $graph->connect($item->node, $item->option, $observed->state, $outcome->taken);
+    }
+
+    private function unlive(?Graph $graph, bool $complete): ?Failure
+    {
+        $rule = array_values($this->spec->liveness())[0] ?? null;
+
+        if (! $rule instanceof Rule) {
+            return null;
+        }
+
+        $lasso = $graph instanceof Graph ? (new Checker($graph, $this->spec))->counterexample() : null;
+
+        if ($lasso instanceof Lasso) {
+            return $this->looping($lasso);
+        }
+
+        return $complete ? null : new Failure(FailureKind::Undecided, [], $rule, maxSteps: $this->maxSteps);
+    }
+
+    private function looping(Lasso $lasso): Failure
+    {
+        $edges = $lasso->edges();
+        $replayer = new self($this->spec, $this->store, count($edges) + 1, $this->guard, runs: $this->runs);
+        $outcome = $replayer->replay($this->run(array_merge(...array_map(fn (Edge $edge): array => $edge->tail, $edges))));
+
+        return new Failure(FailureKind::LivenessBroken, $outcome->steps, $lasso->property->rule, loop: count($lasso->prefix), advice: $lasso->advice);
     }
 
     private function unreachable(): ?Failure
@@ -412,9 +469,23 @@ final class Explorer
      * @param  list<Step>  $steps
      * @param  list<array{method: string, arguments: list<mixed>}>  $options
      */
-    private function outcome(Status $status, Run $run, array $steps, array $options = [], string $fingerprint = '', ?Failure $failure = null, bool $cut = false): Outcome
+    private function outcome(Status $status, Run $run, array $steps, array $options = [], string $fingerprint = '', ?Failure $failure = null, bool $cut = false, ?Observed $observed = null): Outcome
     {
-        return new Outcome($status, $run->taken(), $run->defaults(), $steps, $options, $fingerprint, $failure, $cut);
+        return new Outcome($status, $run->taken(), $run->defaults(), $steps, $options, $fingerprint, $failure, $cut, $observed);
+    }
+
+    /**
+     * @param  list<Option>  $options
+     * @param  array<int, int>  $counts
+     * @param  array<int, bool>  $triggered
+     */
+    private function observed(array $options, array $counts, array $triggered): ?Observed
+    {
+        if ($this->walks instanceof Walks || ! $this->rules->watchesLiveness()) {
+            return null;
+        }
+
+        return new Observed($this->fingerprintOf($counts, $triggered), $this->rules->observe(), array_map(fn (Option $option): Action => $option->action(), $options));
     }
 
     /**

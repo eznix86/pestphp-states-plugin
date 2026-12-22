@@ -12,6 +12,7 @@ use Eznix86\PestStates\Result\QueryType;
 use Eznix86\PestStates\Result\Result;
 use Eznix86\PestStates\Result\Step;
 use Eznix86\PestStates\Spec\Rule;
+use Eznix86\PestStates\Spec\RuleKind;
 use Eznix86\PestStates\Spec\Spec;
 use Eznix86\PestStates\Stats;
 use Eznix86\PestStates\Store\Snapshot;
@@ -31,7 +32,7 @@ final class Trace
 
         $lines = [self::headline($spec, $failure, $result), ''];
 
-        if ($failure->steps !== []) {
+        if ($failure->steps !== [] || $failure->loop !== null) {
             $lines = [...$lines, ...self::steps($spec, $failure), ''];
         }
 
@@ -42,7 +43,7 @@ final class Trace
             $lines[] = '';
         }
 
-        $lines[] = '  '.self::explanation($failure);
+        $lines[] = '  '.self::explanation($failure, $result);
 
         if ($hint !== null) {
             $lines[] = '  Hint: '.$hint;
@@ -100,13 +101,30 @@ final class Trace
             FailureKind::Deadlocked => 'deadlock',
             FailureKind::CountsUnreachable => 'call counts cannot be met',
             FailureKind::Uncovered => 'strict(): the test leaves part of its model unused',
+            FailureKind::LivenessBroken => ($failure->rule?->kind->value ?? 'liveness rule').' not met',
+            FailureKind::Undecided => ($failure->rule?->kind->value ?? 'liveness rule').' cannot be decided',
         };
 
-        $stats = $failure->kind === FailureKind::CountsUnreachable || $failure->kind === FailureKind::Uncovered ? sprintf('%d states', $result->states) : ($failure->kind === FailureKind::BugNotFound
+        $after = $failure->kind === FailureKind::LivenessBroken ? self::loopSummary($failure) : $after;
+
+        $stats = in_array($failure->kind, [FailureKind::CountsUnreachable, FailureKind::Uncovered, FailureKind::Undecided], true) ? sprintf('%d states', $result->states) : ($failure->kind === FailureKind::BugNotFound
             ? sprintf('explored %s', Stats::line($result->states, $result->steps, $result->seconds, $result->complete, $result->seed))
             : sprintf('%s · %d states', $after, $result->states));
 
         return sprintf('%s: %s, %s', $spec->testName, $what, $stats);
+    }
+
+    private static function loopSummary(Failure $failure): string
+    {
+        $before = $failure->loop ?? 0;
+        $repeating = count($failure->steps) - $before;
+
+        return sprintf(
+            'after %d step%s, then %s',
+            $before,
+            $before === 1 ? '' : 's',
+            $repeating === 0 ? 'it can stop' : sprintf('%d step%s repeat', $repeating, $repeating === 1 ? '' : 's'),
+        );
     }
 
     /**
@@ -140,6 +158,10 @@ final class Trace
         $lines = ['    '.self::subject($spec)];
 
         foreach ($rows as $index => $row) {
+            if ($index === $failure->loop) {
+                $lines[] = '    then repeats forever:';
+            }
+
             $cells = [];
 
             foreach ([0, 1, 2, 3] as $column) {
@@ -151,6 +173,10 @@ final class Trace
             foreach ($failure->steps[$index]->queries as $query) {
                 $lines[] = '       #'.$query->fiber.'  '.self::query($query);
             }
+        }
+
+        if ($failure->loop !== null && $failure->loop === count($rows)) {
+            array_push($lines, '    then repeats forever:', '      (no step: nothing makes the system move)');
         }
 
         return $lines;
@@ -227,7 +253,7 @@ final class Trace
         return self::relative((string) $reflection->getFileName()).':'.$reflection->getStartLine().'   '.$method.'()';
     }
 
-    private static function explanation(Failure $failure): string
+    private static function explanation(Failure $failure, Result $result): string
     {
         $rule = $failure->rule instanceof Rule && $failure->rule->check instanceof \Closure
             ? ClosureSource::of($failure->rule->check)
@@ -250,7 +276,33 @@ final class Trace
             FailureKind::Deadlocked => 'Every running request waits for a row that another one holds, so none can continue.',
             FailureKind::CountsUnreachable => self::unreachable($failure),
             FailureKind::Uncovered => implode("\n  ", [...$failure->notes, 'strict() fails the test on these notes. Remove the unused calls and outcomes, or remove strict().']),
+            FailureKind::LivenessBroken => self::unmet($failure, $rule),
+            FailureKind::Undecided => self::undecided($failure, $rule, $result),
         };
+    }
+
+    private static function unmet(Failure $failure, string $rule): string
+    {
+        $kind = $failure->rule?->kind;
+        $source = $kind?->value.'('.$rule.')';
+        $trigger = $failure->rule?->when instanceof \Closure ? 'whenever('.ClosureSource::of($failure->rule->when).')->' : '';
+
+        $meaning = match ($kind) {
+            RuleKind::AlwaysEventually => 'stops being true for good',
+            RuleKind::EventuallyAlways => 'keeps flipping back to false',
+            default => 'never becomes true',
+        };
+
+        return implode("\n  ", [sprintf('%s%s %s on this path.', $trigger, $source, $meaning), ...($failure->advice === null ? [] : [$failure->advice])]);
+    }
+
+    private static function undecided(Failure $failure, string $rule, Result $result): string
+    {
+        $source = ($failure->rule?->kind->value ?? 'liveness rule').'('.$rule.')';
+
+        return $result->seed !== null
+            ? sprintf('A random run does not visit every state, so %s cannot be decided. Run it without --random.', $source)
+            : sprintf('maxSteps %d cut the exploration short, so %s cannot be decided. A liveness rule needs every state. Raise maxSteps().', $failure->maxSteps ?? 0, $source);
     }
 
     private static function unreachable(Failure $failure): string

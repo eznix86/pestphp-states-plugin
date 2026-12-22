@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Eznix86\PestStates;
 
+use Eznix86\PestStates\Liveness\Action;
 use Eznix86\PestStates\Report\Trace;
 use Eznix86\PestStates\Result\Step;
 use Eznix86\PestStates\Spec\Spec;
@@ -72,6 +73,15 @@ final readonly class Option
         }
 
         return ['method' => $this->method, 'arguments' => $this->arguments];
+    }
+
+    public function action(): Action
+    {
+        if ($this->job !== null) {
+            return new Action('runJob:'.$this->job['class'].':'.$this->job['position'], 'runJob', $this->job['label']);
+        }
+
+        return new Action($this->method.'#'.$this->id, $this->method, $this->label());
     }
 
     public function label(): string

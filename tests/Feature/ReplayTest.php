@@ -166,7 +166,7 @@ it('writes unless into the replay of a stuck state', function () {
 
 it('refuses a replay that ends with a whenever() and no toEndUp()', function () {
     expect(fn () => replay(Wallet::class)->call('deposit', 1)->whenever(fn (Wallet $w) => true)->toNever(fn (Wallet $w) => false))
-        ->toThrow(LogicException::class, 'whenever() must be followed by toEndUp().');
+        ->toThrow(LogicException::class, 'whenever() must be followed by toEndUp() or toEventually().');
 });
 
 it('refuses a replay mayThrow() that is not an exception class', function () {

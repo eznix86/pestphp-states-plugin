@@ -24,6 +24,6 @@ it('reports a chain that is left unfinished once the test is over', function (Cl
     expect(unfinishedChain($chain))->toContain($message);
 })->with([
     'a chain with no calls' => [fn () => expect(Gate::class)->toNever(fn () => false), 'This exploration has no calls.'],
-    'a whenever() with no toEndUp()' => [fn () => expect(Gate::class)->canReceive('coin')->mayThrow(NotAllowed::class)->toNever(fn () => false)->whenever(fn () => true), 'whenever() must be followed by toEndUp().'],
+    'a whenever() with no toEndUp()' => [fn () => expect(Gate::class)->canReceive('coin')->mayThrow(NotAllowed::class)->toNever(fn () => false)->whenever(fn () => true), 'whenever() must be followed by toEndUp() or toEventually().'],
     'a chain with no rules' => [fn () => expect(Gate::class)->canReceive('coin'), 'This exploration has no rules.'],
 ]);

@@ -21,6 +21,11 @@ final readonly class Rule
         return $this->check instanceof Closure ? (new ReflectionFunction($this->check))->getNumberOfParameters() : 0;
     }
 
+    public function isLiveness(): bool
+    {
+        return $this->kind->isLiveness();
+    }
+
     public function isBeforeAfter(): bool
     {
         return $this->kind === RuleKind::Never && $this->arity() >= 2;

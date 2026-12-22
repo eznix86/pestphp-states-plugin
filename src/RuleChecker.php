@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Eznix86\PestStates;
 
 use Closure;
+use Eznix86\PestStates\Liveness\Holds;
 use Eznix86\PestStates\Result\Failure;
 use Eznix86\PestStates\Result\FailureKind;
 use Eznix86\PestStates\Result\Step;
@@ -101,6 +102,24 @@ final class RuleChecker
         }
 
         return $triggered;
+    }
+
+    public function watchesLiveness(): bool
+    {
+        return $this->spec->liveness() !== [];
+    }
+
+    /**
+     * @return array<int, Holds>
+     */
+    public function observe(): array
+    {
+        $subject = $this->store->subject();
+
+        return array_map(
+            fn (Rule $rule): Holds => new Holds($rule->when instanceof Closure && (bool) ($rule->when)($subject), $rule->check instanceof Closure && (bool) ($rule->check)($subject)),
+            $this->spec->liveness(),
+        );
     }
 
     public function satisfied(): bool

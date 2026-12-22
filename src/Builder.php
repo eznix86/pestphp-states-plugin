@@ -12,6 +12,7 @@ use Eznix86\PestStates\Result\Failure;
 use Eznix86\PestStates\Result\FailureKind;
 use Eznix86\PestStates\Result\Result;
 use Eznix86\PestStates\Spec\CallSpec;
+use Eznix86\PestStates\Spec\Fairness;
 use Eznix86\PestStates\Spec\FakeMethod;
 use Eznix86\PestStates\Spec\FakeSpec;
 use Eznix86\PestStates\Spec\Rule;
@@ -219,6 +220,16 @@ final class Builder
         return $this;
     }
 
+    public function fairly(string ...$methods): self
+    {
+        return $this->fair(Fairness::Weak, array_values($methods));
+    }
+
+    public function stronglyFairly(string ...$methods): self
+    {
+        return $this->fair(Fairness::Strong, array_values($methods));
+    }
+
     public function toNever(Closure $check, bool $negated = false): self
     {
         $this->spec->rules[] = new Rule(RuleKind::Never, $check, negated: $negated);
@@ -231,6 +242,34 @@ final class Builder
         $this->spec->rules[] = new Rule(RuleKind::Stall, $unless);
 
         return $this;
+    }
+
+    /**
+     * @param  list<string>  $methods
+     */
+    private function fair(Fairness $fairness, array $methods): self
+    {
+        if ($methods === []) {
+            throw new LogicException(sprintf('%s() needs at least one method.', $fairness === Fairness::Weak ? 'fairly' : 'stronglyFairly'));
+        }
+
+        foreach ($methods as $method) {
+            if ($fairness === Fairness::Weak && ($this->spec->fairness[$method] ?? null) === Fairness::Strong) {
+                continue;
+            }
+
+            $this->spec->fairness[$method] = $fairness;
+        }
+
+        return $this;
+    }
+
+    private function unknownFairness(): ?LogicException
+    {
+        $known = [...array_map(fn (CallSpec $call): string => $call->method, $this->spec->calls), ...($this->spec->queue ? ['runJob'] : [])];
+        $unknown = array_find(array_keys($this->spec->fairness), fn (string $method): bool => ! in_array($method, $known, true));
+
+        return $unknown === null ? null : new LogicException(sprintf("fairly('%s') names a step that is not in canReceive().", $unknown));
     }
 
     private function defineFakes(): void
@@ -277,8 +316,9 @@ final class Builder
     {
         return match (true) {
             $this->atMost => new LogicException('atMost() must be followed by once(), twice() or times().'),
-            $this->spec->rules === [] => new LogicException('This exploration has no rules. End the chain with toNever(), toEndUp() or toNeverStall().'),
-            default => $this->danglingWhen() ?? ($this->spec->calls === [] ? new LogicException('This exploration has no calls. Add canReceive() with the methods to try.') : null),
+            $this->spec->rules === [] => new LogicException('This exploration has no rules. End the chain with toNever(), toEndUp(), toNeverStall() or toEventually().'),
+            $this->spec->fairness !== [] && $this->spec->liveness() === [] => new LogicException('fairly() and stronglyFairly() need a liveness rule: toEventually(), toAlwaysEventually() or toEventuallyAlways().'),
+            default => $this->danglingWhen() ?? ($this->spec->calls === [] ? new LogicException('This exploration has no calls. Add canReceive() with the methods to try.') : $this->unknownFairness()),
         };
     }
 

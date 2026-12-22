@@ -54,3 +54,14 @@ it('never runs an afterCommit job whose transaction rolled back', function (Clos
     $queue()()
         ->toNever(fn (QueueBench $bench) => $bench->ranAfterItsTransactionRolledBack());
 })->with('queues');
+
+it('settles every pushed job in the end, so a failing job does not retry forever', function () {
+    expect(QueueBench::class)
+        ->canReceive('dispatchFailing')->atMost()->once()
+        ->canReceive('runNext')->with([0])
+        ->mayThrow(NothingToRun::class)
+        ->maxSteps(8)
+        ->fairly('runNext')
+        ->whenever(fn (QueueBench $bench) => $bench->hasPendingJob())
+        ->toEventually(fn (QueueBench $bench) => ! $bench->hasPendingJob());
+});
