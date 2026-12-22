@@ -61,18 +61,16 @@ it('keeps a request away from a row another request locked until that request co
         ->call('safePurchase')->concurrently(2)->interleave([1, 2, 1, 2, 1, 2])
         ->toNever(fn (Product $product) => true));
 
-    $lines = array_values(array_filter(array_map('trim', explode("\n", $message)), fn (string $line): bool => str_starts_with($line, '#')));
-
-    expect($lines)->toBe([
-        '#1  begin',
-        '#2  begin',
-        '#1  select * from products where products.id = 1 limit 1 for update',
-        '#1  update products set stock = 0 where products.id = 1',
-        '#1  insert into purchases (product_id) values (1)',
-        '#1  commit',
-        '#2  select * from products where products.id = 1 limit 1 for update',
-        '#2  rollback',
-    ]);
+    expect(queryTrace($message))->toBe(<<<'TRACE'
+        #1  begin
+        #2  begin
+        #1  select * from products where products.id = 1 limit 1 for update
+        #1  update products set stock = 0 where products.id = 1
+        #1  insert into purchases (product_id) values (1)
+        #1  commit
+        #2  select * from products where products.id = 1 limit 1 for update
+        #2  rollback
+        TRACE);
 });
 
 it('hands a released row to the request that waited first, even when a later one is scripted before it', function () {
@@ -81,13 +79,37 @@ it('hands a released row to the request that waited first, even when a later one
         ->call('readThenLockedPurchase')->concurrently(3)->interleave([1, 1, 3, 2, 1, 1, 1, 2, 2, 2, 3, 3, 3])
         ->toNever(fn (Product $product) => true));
 
-    $lines = array_values(array_filter(array_map('trim', explode("\n", $message)), fn (string $line): bool => str_starts_with($line, '#')));
+    expect(queryTrace($message))->toBe(<<<'TRACE'
+        #1  begin
+        #2  begin
+        #3  begin
+        #1  select * from products where products.id = 1 limit 1
+        #1  select * from products where products.id = 1 limit 1 for update
+        #3  select * from products where products.id = 1 limit 1
+        #2  select * from products where products.id = 1 limit 1
+        #1  update products set stock = 2 where products.id = 1
+        #1  insert into purchases (product_id) values (1)
+        #1  commit
+        #3  select * from products where products.id = 1 limit 1 for update
+        #3  update products set stock = 1 where products.id = 1
+        #3  insert into purchases (product_id) values (1)
+        #3  commit
+        #2  select * from products where products.id = 1 limit 1 for update
+        #2  update products set stock = 0 where products.id = 1
+        #2  insert into purchases (product_id) values (1)
+        #2  commit
+        TRACE);
+});
 
-    expect(array_values(array_filter($lines, fn (string $line): bool => str_ends_with($line, 'for update'))))->toBe([
-        '#1  select * from products where products.id = 1 limit 1 for update',
-        '#3  select * from products where products.id = 1 limit 1 for update',
-        '#2  select * from products where products.id = 1 limit 1 for update',
-    ]);
+it('lets the explorer queue the second request behind the third when both wait for the same row', function () {
+    $message = explorationFailure(fn () => expect(Product::factory()->stocked(3))
+        ->canReceive('lockedInTurn')->concurrently(3)->once()
+        ->watching(Purchase::class)
+        ->toNever(fn (Product $product): bool => Product::$seen === [0, 2, 1]));
+
+    $locks = array_filter(explode("\n", queryTrace($message)), fn (string $line): bool => str_ends_with($line, 'for update'));
+
+    expect(implode(' ', array_map(fn (string $line): string => substr($line, 0, 2), $locks)))->toBe('#1 #3 #2');
 });
 
 it('replays the order of the queries it is given', function () {
@@ -96,16 +118,14 @@ it('replays the order of the queries it is given', function () {
         ->call('purchase')->concurrently(2)->interleave([1, 2, 1, 1, 2, 2])
         ->toNever(fn (Product $product) => $product->purchases()->count() > 1));
 
-    $lines = array_values(array_filter(array_map('trim', explode("\n", $message)), fn (string $line): bool => str_starts_with($line, '#')));
-
-    expect($lines)->toBe([
-        '#1  select * from products where products.id = 1 limit 1',
-        '#2  select * from products where products.id = 1 limit 1',
-        '#1  update products set stock = 0 where products.id = 1',
-        '#1  insert into purchases (product_id) values (1)',
-        '#2  update products set stock = 0 where products.id = 1',
-        '#2  insert into purchases (product_id) values (1)',
-    ]);
+    expect(queryTrace($message))->toBe(<<<'TRACE'
+        #1  select * from products where products.id = 1 limit 1
+        #2  select * from products where products.id = 1 limit 1
+        #1  update products set stock = 0 where products.id = 1
+        #1  insert into purchases (product_id) values (1)
+        #2  update products set stock = 0 where products.id = 1
+        #2  insert into purchases (product_id) values (1)
+        TRACE);
 });
 
 it('reports a deadlock when no request can run', function () {

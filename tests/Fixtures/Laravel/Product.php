@@ -62,6 +62,16 @@ final class Product extends Model
         });
     }
 
+    public function lockedInTurn(): void
+    {
+        DB::transaction(function (): void {
+            $turn = self::$turn++;
+            self::query()->lockForUpdate()->find($this->id);
+            self::query()->count();
+            self::$seen[] = $turn;
+        });
+    }
+
     public function transactionalPurchase(): void
     {
         DB::transaction(fn () => $this->sell(self::query()->find($this->id)));

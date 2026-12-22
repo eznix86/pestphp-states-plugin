@@ -209,6 +209,7 @@ final class Scheduler
     private function schedule(): void
     {
         while (($live = $this->live()) !== []) {
+            $this->queueArrivals($live);
             $runnable = $this->runnable($live);
 
             if ($runnable === []) {
@@ -325,13 +326,35 @@ final class Scheduler
     private function blocked(int $id): bool
     {
         $lock = $this->pending[$id]->lock();
-        $blocked = $lock instanceof Lock && $this->locks->blocks($id, $lock);
 
-        if ($blocked && $this->simulation instanceof Simulation) {
-            $this->locks->wait($id, $lock);
+        return $lock instanceof Lock && $this->locks->blocks($id, $lock);
+    }
+
+    /**
+     * @param  list<int>  $live
+     */
+    private function queueArrivals(array $live): void
+    {
+        if (! $this->simulation instanceof Simulation) {
+            return;
         }
 
-        return $blocked;
+        $arriving = [];
+
+        foreach ($live as $id) {
+            $lock = $this->pending[$id]->lock();
+
+            if (! isset($this->waiting[$id]) && $lock instanceof Lock && ! $this->locks->waits($id) && $this->locks->blocks($id, $lock)) {
+                $arriving[$id] = $lock;
+            }
+        }
+
+        while ($arriving !== []) {
+            $ids = array_keys($arriving);
+            $id = $ids[count($ids) > 1 ? $this->run->chooseIndex('queue', count($ids)) : 0];
+            $this->locks->wait($id, $arriving[$id]);
+            unset($arriving[$id]);
+        }
     }
 
     private function resume(int $id): bool

@@ -40,7 +40,9 @@ it('notes a fake outcome no path reaches', function () {
         ->mayThrow(NotAllowed::class)
         ->toNever(fn (Checkout $c) => false);
 
-    expect(lastExploration()->notes)->toBe(['Fake outcomes never reached: PaymentGateway::charge → \'ok\', PaymentGateway::charge → \'declined\'']);
+    expect(lastExploration()->notes)->toBe([<<<'NOTE'
+        Fake outcomes never reached: PaymentGateway::charge → 'ok', PaymentGateway::charge → 'declined'
+        NOTE]);
 });
 
 it('has no note when every call and outcome was used', function () {

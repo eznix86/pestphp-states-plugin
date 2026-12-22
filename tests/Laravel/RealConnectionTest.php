@@ -78,18 +78,16 @@ it('lets the second request wait for the row the first one locked, and lets it t
         ->call('safePurchase')->concurrently(2)->interleave([1, 2, 1, 2, 1, 2])
         ->toNever(fn (Product $product) => true));
 
-    $lines = array_values(array_filter(array_map('trim', explode("\n", $message)), fn (string $line): bool => str_starts_with($line, '#')));
-
-    expect($lines)->toBe([
-        '#1  begin',
-        '#2  begin',
-        '#1  select * from products where products.id = 1 limit 1 for update',
-        '#1  update products set stock = 0 where products.id = 1',
-        '#1  insert into purchases (product_id) values (1)',
-        '#1  commit',
-        '#2  select * from products where products.id = 1 limit 1 for update',
-        '#2  rollback',
-    ]);
+    expect(queryTrace($message))->toBe(<<<'TRACE'
+        #1  begin
+        #2  begin
+        #1  select * from products where products.id = 1 limit 1 for update
+        #1  update products set stock = 0 where products.id = 1
+        #1  insert into purchases (product_id) values (1)
+        #1  commit
+        #2  select * from products where products.id = 1 limit 1 for update
+        #2  rollback
+        TRACE);
 });
 
 it('does not show a request the insert another one has not committed, and shows it after the commit', function () {
@@ -117,18 +115,16 @@ it('finds out from the database that a request waits for a row lock the lock tab
         ->call('lockEither')->concurrently(2)->interleave([1, 2, 1, 2, 2])
         ->toNever(fn (Product $product) => true));
 
-    $lines = array_values(array_filter(array_map('trim', explode("\n", $message)), fn (string $line): bool => str_starts_with($line, '#')));
-
-    expect($lines)->toBe([
-        '#1  begin',
-        '#2  begin',
-        '#1  select * from products where stock >= 0 for update',
-        '#1  select count(*) as aggregate from products',
-        '#1  commit',
-        '#2  select * from products where products.id = 1 limit 1 for update',
-        '#2  select count(*) as aggregate from products',
-        '#2  commit',
-    ]);
+    expect(queryTrace($message))->toBe(<<<'TRACE'
+        #1  begin
+        #2  begin
+        #1  select * from products where stock >= 0 for update
+        #1  select count(*) as aggregate from products
+        #1  commit
+        #2  select * from products where products.id = 1 limit 1 for update
+        #2  select count(*) as aggregate from products
+        #2  commit
+        TRACE);
 });
 
 it('reports a deadlock the database would have raised, with each request waiting', function () {

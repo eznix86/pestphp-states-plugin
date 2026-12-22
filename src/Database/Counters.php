@@ -65,10 +65,19 @@ final class Counters
         }
 
         if ($this->connection->getDriverName() === 'mariadb') {
-            return $this->connection->select('select table_name as name, coalesce(auto_increment, 1) as value from information_schema.tables where table_schema = database() and table_type = \'BASE TABLE\' and auto_increment is not null');
+            return $this->connection->select(<<<'SQL'
+                select table_name as name, coalesce(auto_increment, 1) as value
+                from information_schema.tables
+                where table_schema = database() and table_type = 'BASE TABLE' and auto_increment is not null
+                SQL);
         }
 
-        return $this->connection->select('select t.table_name as name, coalesce(t.auto_increment, 1) as value from information_schema.tables t join information_schema.columns c on c.table_schema = t.table_schema and c.table_name = t.table_name where t.table_schema = database() and t.table_type = \'BASE TABLE\' and c.extra like \'%auto_increment%\'');
+        return $this->connection->select(<<<'SQL'
+            select t.table_name as name, coalesce(t.auto_increment, 1) as value
+            from information_schema.tables t
+            join information_schema.columns c on c.table_schema = t.table_schema and c.table_name = t.table_name
+            where t.table_schema = database() and t.table_type = 'BASE TABLE' and c.extra like '%auto_increment%'
+            SQL);
     }
 
     private function reset(string $name, ?int $value): void

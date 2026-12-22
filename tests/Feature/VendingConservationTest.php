@@ -25,7 +25,9 @@ it('finds a jam that breaks the conservation rule in two steps', function () {
     expect($message)
         ->toContain('toNever broken, after 2 steps')
         ->toContain('1  insert(2)')
-        ->toContain('2  select(\'cola\')  Dispenser::dispense → \'jammed\'')
+        ->toContain(<<<'TRACE'
+            2  select('cola')  Dispenser::dispense → 'jammed'
+            TRACE)
         ->toContain('Rule broken: toNever(');
 });
 

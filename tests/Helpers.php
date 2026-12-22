@@ -17,6 +17,11 @@ function explorationFailure(Closure $exploration): string
     return '';
 }
 
+function queryTrace(string $message): string
+{
+    return implode("\n", array_values(array_filter(array_map('trim', explode("\n", $message)), fn (string $line): bool => str_starts_with($line, '#'))));
+}
+
 function unfinishedChain(Closure $chain): ?string
 {
     $chain();

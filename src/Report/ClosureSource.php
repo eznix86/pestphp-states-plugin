@@ -7,9 +7,12 @@ namespace Eznix86\PestStates\Report;
 use Closure;
 use PhpToken;
 use ReflectionFunction;
+use ReflectionParameter;
 
 final class ClosureSource
 {
+    private const string UNKNOWN = 'fn () => ...';
+
     /**
      * @param  list<Closure>  $registered
      */
@@ -17,18 +20,16 @@ final class ClosureSource
     {
         $reflection = new ReflectionFunction($closure);
         $file = $reflection->getFileName();
-        $lines = $file === false ? false : file($file);
+        $lines = is_string($file) && is_file($file) ? file($file) : false;
         $start = $reflection->getStartLine();
         $end = $reflection->getEndLine();
 
         if ($lines === false || $start === false || $end === false) {
-            return 'fn () => ...';
+            return self::UNKNOWN;
         }
 
-        $code = implode('', array_slice($lines, $start - 1, $end - $start + 1));
-        $tokens = array_values(PhpToken::tokenize('<?php '.$code));
-        $parameters = array_map(fn (\ReflectionParameter $parameter): string => '$'.$parameter->getName(), $reflection->getParameters());
-
+        $tokens = PhpToken::tokenize('<?php '.implode('', array_slice($lines, $start - 1, $end - $start + 1)));
+        $parameters = self::names($reflection);
         $skip = self::twinsBefore($closure, $registered);
 
         foreach ($tokens as $index => $token) {
@@ -36,13 +37,13 @@ final class ClosureSource
                 continue;
             }
 
-            $start = self::startOf($tokens, $index);
-            $end = $token->is(T_FN) ? self::endOfArrow($tokens, $index) : self::endOfBlock($tokens, $index);
+            $first = self::startOf($tokens, $index);
+            $last = $token->is(T_FN) ? self::endOfArrow($tokens, $index) : self::endOfBlock($tokens, $index);
 
-            return trim(implode('', array_map(fn (PhpToken $t): string => $t->text, array_slice($tokens, $start, $end - $start + 1))));
+            return implode('', array_slice($tokens, $first, $last - $first + 1));
         }
 
-        return 'fn () => ...';
+        return self::UNKNOWN;
     }
 
     /**
@@ -68,11 +69,19 @@ final class ClosureSource
     {
         $reflection = new ReflectionFunction($closure);
 
-        return json_encode([$reflection->getFileName(), $reflection->getStartLine(), array_map(fn (\ReflectionParameter $parameter): string => $parameter->getName(), $reflection->getParameters())], JSON_THROW_ON_ERROR);
+        return json_encode([$reflection->getFileName(), $reflection->getStartLine(), self::names($reflection)], JSON_THROW_ON_ERROR);
     }
 
     /**
-     * @param  list<PhpToken>  $tokens
+     * @return list<string>
+     */
+    private static function names(ReflectionFunction $reflection): array
+    {
+        return array_map(fn (ReflectionParameter $parameter): string => '$'.$parameter->getName(), $reflection->getParameters());
+    }
+
+    /**
+     * @param  array<PhpToken>  $tokens
      * @return list<string>
      */
     private static function parameterNames(array $tokens, int $from): array
@@ -80,19 +89,17 @@ final class ClosureSource
         $names = [];
         $depth = 0;
 
-        for ($i = $from + 1, $count = count($tokens); $i < $count; $i++) {
-            $text = $tokens[$i]->text;
-
-            if ($text === '(') {
+        foreach (array_slice($tokens, $from) as $token) {
+            if ($token->text === '(') {
                 $depth++;
-            } elseif ($text === ')') {
+            } elseif ($token->text === ')') {
                 $depth--;
 
                 if ($depth === 0) {
                     break;
                 }
-            } elseif ($depth === 1 && $tokens[$i]->is(T_VARIABLE)) {
-                $names[] = $text;
+            } elseif ($depth === 1 && $token->is(T_VARIABLE)) {
+                $names[] = $token->text;
             }
         }
 
@@ -100,46 +107,41 @@ final class ClosureSource
     }
 
     /**
-     * @param  list<PhpToken>  $tokens
+     * @param  array<PhpToken>  $tokens
      */
     private static function startOf(array $tokens, int $index): int
     {
-        for ($i = $index - 1; $i >= 0; $i--) {
-            if ($tokens[$i]->is(T_WHITESPACE)) {
+        foreach (array_reverse(array_slice($tokens, 0, $index), true) as $i => $token) {
+            if ($token->is(T_WHITESPACE)) {
                 continue;
             }
 
-            return $tokens[$i]->is(T_STATIC) ? $i : $index;
+            return $token->is(T_STATIC) ? $i : $index;
         }
 
         return $index;
     }
 
     /**
-     * @param  list<PhpToken>  $tokens
+     * @param  array<PhpToken>  $tokens
      */
     private static function endOfArrow(array $tokens, int $from): int
     {
         $depth = 0;
-        $arrow = false;
         $last = $from;
 
-        for ($i = $from, $count = count($tokens); $i < $count; $i++) {
-            $text = $tokens[$i]->text;
-
-            if ($arrow && $depth === 0 && in_array($text, [',', ')', ']', ';'], true)) {
+        foreach (array_slice($tokens, $from, null, true) as $i => $token) {
+            if ($depth === 0 && in_array($token->text, [',', ')', ']', ';'], true)) {
                 break;
             }
 
-            if (in_array($text, ['(', '[', '{'], true)) {
+            if (in_array($token->text, ['(', '[', '{'], true)) {
                 $depth++;
-            } elseif (in_array($text, [')', ']', '}'], true)) {
+            } elseif (in_array($token->text, [')', ']', '}'], true)) {
                 $depth--;
-            } elseif ($text === '=>' && $depth === 0) {
-                $arrow = true;
             }
 
-            if (! $tokens[$i]->is(T_WHITESPACE)) {
+            if (! $token->is(T_WHITESPACE)) {
                 $last = $i;
             }
         }
@@ -148,21 +150,23 @@ final class ClosureSource
     }
 
     /**
-     * @param  list<PhpToken>  $tokens
+     * @param  array<PhpToken>  $tokens
      */
     private static function endOfBlock(array $tokens, int $from): int
     {
         $depth = 0;
-        $count = count($tokens);
+        $end = $from;
 
-        for ($i = $from; $i < $count; $i++) {
-            if ($tokens[$i]->text === '{') {
+        foreach (array_slice($tokens, $from, null, true) as $i => $token) {
+            $end = $i;
+
+            if ($token->text === '{') {
                 $depth++;
-            } elseif ($tokens[$i]->text === '}' && --$depth === 0) {
-                return $i;
+            } elseif ($token->text === '}' && --$depth === 0) {
+                break;
             }
         }
 
-        return $count - 1;
+        return $end;
     }
 }
