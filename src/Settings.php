@@ -14,8 +14,6 @@ final class Settings
 
     public static ?int $stepsOverride = null;
 
-    public static bool $writeReplays = true;
-
     public static bool $random = false;
 
     public static ?int $seed = null;
@@ -48,7 +46,6 @@ final class Settings
     public static function reset(): void
     {
         self::$stepsOverride = null;
-        self::$writeReplays = true;
         self::$random = false;
         self::$seed = null;
         self::$walks = self::DEFAULT_WALKS;

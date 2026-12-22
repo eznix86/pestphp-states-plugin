@@ -20,7 +20,7 @@ it('stubs the helper of a subject built from the container, with the bound fake 
         ->toContain('toNever broken, after 1 step');
 });
 
-it('does not carry a singleton from one replay into the next', function () {
+it('does not carry a singleton from one run into the next', function () {
     app()->singleton(Tally::class);
 
     expect(Biller::class)

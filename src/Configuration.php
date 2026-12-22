@@ -35,13 +35,6 @@ final class Configuration
         return $this;
     }
 
-    public function replaysIn(string $folder): self
-    {
-        Settings::folders()->replay = rtrim($this->absolute($folder), DIRECTORY_SEPARATOR);
-
-        return $this;
-    }
-
     public function in(string ...$folders): self
     {
         $real = array_map($this->existing(...), $folders);

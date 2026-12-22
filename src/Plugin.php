@@ -50,11 +50,6 @@ final readonly class Plugin implements AddsOutput, HandlesArguments
             $arguments = $this->popArgument('--random', $arguments);
         }
 
-        if ($this->hasArgument('--no-replays', $arguments)) {
-            Settings::$writeReplays = false;
-            $arguments = $this->popArgument('--no-replays', $arguments);
-        }
-
         return $arguments;
     }
 

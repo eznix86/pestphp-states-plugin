@@ -32,7 +32,6 @@ toNever broken, after 2 steps · 5 states
 Rule broken: toNever(fn (Order $order) => $order->payments()->count() > 1)
 Hint: PaymentGateway::charge threw TimeoutException, then was called again and succeeded.
 Send an idempotency key with each call, or check for an earlier attempt before retrying.
-Saved replay: tests/States/Replays/CheckoutNeverChargesTwiceTest.php
 ```
 
 ## Contents
@@ -46,7 +45,6 @@ Saved replay: tests/States/Replays/CheckoutNeverChargesTwiceTest.php
 - [Crashes](#crashes)
 - [Queued jobs](#queued-jobs)
 - [Time](#time)
-- [Replays](#replays)
 - [Coverage notes](#coverage-notes)
 - [Large models](#large-models)
 - [Mutation testing](#mutation-testing)
@@ -124,6 +122,8 @@ For Eloquent subjects, the subject's table is the state. Add other tables, and l
 ```
 
 ## Rules
+
+When a rule breaks, the failure prints the shortest path to the break.
 
 ```php
 // must never happen
@@ -230,8 +230,6 @@ grant(0) is possible at some steps of this loop but never taken: declare strongl
 
 The report is a shortest path to a loop. The steps after "then repeats forever:" run again and again, and every `fairly()` and `stronglyFairly()` rule still holds in them. When the fault is only that nothing forces a step, the loop is empty and the message says `add fairly(...) if the steps are guaranteed to happen`.
 
-A replay of a loop has `thenRepeats()` before the steps that repeat. It fails while those steps bring the subject back to the same state with the condition still false.
-
 ### Complete runs only
 
 A liveness rule needs every state. If `maxSteps` cuts the run, or the run is random, the rule cannot pass: the test fails and says it cannot be decided. Raise `maxSteps()`, or run without `--random`. A loop found in a cut run is still reported, because a loop that exists is a bug in any run.
@@ -319,28 +317,6 @@ Delays, `afterCommit`, closure jobs, chains, retries (`$tries`) and `failed()` a
 
 `now()` takes each of these values at each step. Time only moves forward, so `'23:59'` then `'00:00'` crosses midnight. Use a full date, such as `'2026-01-31 23:59'`, for an exact moment. Needs `nesbot/carbon`.
 
-## Replays
-
-When a test fails, Pest States writes a replay: a normal Pest test that follows the exact failing path. It explores nothing, so it runs at once.
-
-```php
-it('replay: never charges twice', function () {
-    replay(Order::factory()->pending())
-        ->fake(PaymentGateway::class, ['charge' => [new TimeoutException, 'ok']])
-        ->call('pay', 100)
-        ->call('retry', 100)
-        ->toNever(fn (Order $o) => $o->payments()->count() > 1);
-});
-```
-
-1. Run the replay while you fix the bug: red, then green.
-2. Run the state test again to look for other paths to the same bug.
-3. Commit the replay as a regression test.
-
-A race replay follows its recorded query order for as long as the code still runs the same queries. After a fix the code may run others, and the recorded order stops fitting. The replay then tries every remaining order, and it fails only if one of them breaks a rule.
-
-Replays go into a `Replays` folder next to the failing test. To change the folder, use `states()->replaysIn('Replays')` in `tests/Pest.php` (relative to that file) or the `PEST_STATES_REPLAYS` variable. To turn them off, run with `--no-replays`.
-
 ## Coverage notes
 
 After the run, Pest States lists what a passing test never used:
@@ -397,7 +373,6 @@ states()
     ->maxSteps(6)            // calls per path
     ->maxStates(100000)      // stop when the exploration grows too large
     ->strict()               // fail on coverage notes
-    ->replaysIn('Replays')    // tests/Replays
     ->in('States');
 ```
 
@@ -408,7 +383,6 @@ From the command line:
 ```bash
 ./vendor/bin/pest tests/States --steps=10   # search deeper for this run
 ./vendor/bin/pest tests/States --random --seed=42 --walks=1000   # walk random paths
-./vendor/bin/pest --no-replays              # write no replay files
 ./vendor/bin/pest --exclude-group=states    # skip state tests in fast runs
 ```
 

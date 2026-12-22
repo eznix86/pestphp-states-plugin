@@ -45,28 +45,3 @@ it('does not match a folder that only shares a prefix', function () {
 
     expect($folders->strict('/virtual/strictly/ATest.php', null))->toBeFalse();
 });
-
-it('reads the replay folder from the environment when none is set, without the trailing slash', function () {
-    $folders = new Folders;
-    putenv('PEST_STATES_REPLAYS=/from/env/');
-
-    try {
-        expect($folders->replayFolder())->toBe('/from/env');
-
-        $folders->replay = '/set/in/code';
-
-        expect($folders->replayFolder())->toBe('/set/in/code');
-    } finally {
-        putenv('PEST_STATES_REPLAYS');
-    }
-});
-
-it('has no replay folder when the environment variable is empty', function () {
-    putenv('PEST_STATES_REPLAYS=');
-
-    try {
-        expect((new Folders)->replayFolder())->toBeNull();
-    } finally {
-        putenv('PEST_STATES_REPLAYS');
-    }
-});

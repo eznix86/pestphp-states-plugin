@@ -10,13 +10,7 @@ states()->maxSteps(4)->in('States');
 
 pest()->beforeEach(function (): void {
     Support::isolate();
-})->afterEach(function (): void {
-    Support::removeReplayFolder();
 })->in('Feature', 'Unit', 'States', 'Laravel');
-
-if (getenv('PEST_STATES_LARAVEL_REPLAYS') === '1' && getenv('PEST_STATES_REPLAYS') !== false && is_dir((string) getenv('PEST_STATES_REPLAYS')) && class_exists(TestCase::class)) {
-    pest()->extend(LaravelTestCase::class)->in((string) getenv('PEST_STATES_REPLAYS'));
-}
 
 if (class_exists(TestCase::class)) {
     pest()->extend(LaravelTestCase::class)->in('Laravel', 'States/Self/CapturedQueueTest.php');

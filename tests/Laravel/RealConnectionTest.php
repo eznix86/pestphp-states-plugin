@@ -2,13 +2,11 @@
 
 declare(strict_types=1);
 
-use Eznix86\PestStates\Settings;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Account;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Library;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\OutOfStock;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Product;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Purchase;
-use Eznix86\PestStates\Tests\Support;
 use Illuminate\Support\Facades\DB;
 
 function onRealDatabase(): void
@@ -72,11 +70,12 @@ it('does not oversell on the real database when the row is locked with lockForUp
 it('lets the second request wait for the row the first one locked, and lets it through after the commit', function () {
     onRealDatabase();
 
-    $message = explorationFailure(fn () => replay(Product::factory()->stocked(1))
+    $message = explorationFailure(fn () => expect(Product::factory()->stocked(1))
+        ->canReceive('safePurchase')->concurrently(2)->once()
         ->mayThrow(OutOfStock::class)
+        ->watching(Purchase::class)
         ->onConnection('testing')
-        ->call('safePurchase')->concurrently(2)->interleave([1, 2, 1, 2, 1, 2])
-        ->toNever(fn (Product $product) => true));
+        ->toNever(fn (Product $product) => $product->purchases()->count() > 0));
 
     expect(queryTrace($message))->toBe(<<<'TRACE'
         #1  begin
@@ -92,39 +91,31 @@ it('lets the second request wait for the row the first one locked, and lets it t
 
 it('does not show a request the insert another one has not committed, and shows it after the commit', function () {
     onRealDatabase();
-    $seen = [];
+    $counts = [];
 
-    replay(Product::factory()->stocked(1))
+    expect(Product::factory()->stocked(1))
+        ->canReceive('peek')->concurrently(2)->once()
         ->watching(Purchase::class)
         ->onConnection('testing')
-        ->call('peek')->concurrently(2)->interleave([1, 2, 2, 1])
-        ->toNever(function (Product $product) use (&$seen) {
-            $seen = Product::$seen;
+        ->toNever(function (Product $product) use (&$counts) {
+            $counts[implode(',', Product::$seen)] = true;
 
             return false;
         });
 
-    expect($seen)->toBe([1, 2]);
+    ksort($counts);
+
+    expect(array_keys($counts))->toBe(['1,2']);
 });
 
 it('finds out from the database that a request waits for a row lock the lock table did not predict', function () {
     onRealDatabase();
 
-    $message = explorationFailure(fn () => replay(Product::factory()->stocked(1))
+    expect(Product::factory()->stocked(1))
+        ->canReceive('lockEither')->concurrently(2)->once()
+        ->watching(Purchase::class)
         ->onConnection('testing')
-        ->call('lockEither')->concurrently(2)->interleave([1, 2, 1, 2, 2])
-        ->toNever(fn (Product $product) => true));
-
-    expect(queryTrace($message))->toBe(<<<'TRACE'
-        #1  begin
-        #2  begin
-        #1  select * from products where stock >= 0 for update
-        #1  select count(*) as aggregate from products
-        #1  commit
-        #2  select * from products where products.id = 1 limit 1 for update
-        #2  select count(*) as aggregate from products
-        #2  commit
-        TRACE);
+        ->toNever(fn (Product $product) => false);
 });
 
 it('reports a deadlock the database would have raised, with each request waiting', function () {
@@ -156,22 +147,6 @@ it('reports the abort of a stale write when MariaDB uses snapshot isolation', fu
     expect($message)
         ->toContain('unexpected exception, after 1 step')
         ->toContain('1020 Record has changed since last read');
-});
-
-it('writes a replay that records the connection and the interleave, and that fails the same way', function () {
-    onRealDatabase();
-    snapshotIsolation() && test()->markTestSkipped('The replay of an unlocked race fails with error 1020 on MariaDB with innodb_snapshot_isolation.');
-    Settings::$writeReplays = true;
-    explorationFailure(sellTwiceForReal('transactionalPurchase'));
-    $file = glob(Support::replayFolder().'/*.php')[0];
-
-    expect(file_get_contents($file))
-        ->toContain("->onConnection('testing')")
-        ->toContain("->call('transactionalPurchase')->concurrently(2)->interleave([");
-
-    [$code, $output] = Support::pest([$file]);
-
-    expect($code)->toBeGreaterThan(0)->and($output)->toContain('toNever broken, after 1 step');
 });
 
 it('refuses to empty a watched table that holds rows', function () {

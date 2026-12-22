@@ -7,12 +7,11 @@ use Eznix86\PestStates\Settings;
 use Eznix86\PestStates\Tests\Support;
 use Symfony\Component\Console\Output\BufferedOutput;
 
-it('removes --steps and --no-replays before PHPUnit sees them', function () {
+it('removes --steps before PHPUnit sees it', function () {
     $plugin = new Plugin(new BufferedOutput);
 
-    expect($plugin->handleArguments(['pest', '--steps=9', 'tests', '--no-replays']))->toBe(['pest', 'tests'])
-        ->and(Settings::$stepsOverride)->toBe(9)
-        ->and(Settings::$writeReplays)->toBeFalse();
+    expect($plugin->handleArguments(['pest', '--steps=9', 'tests']))->toBe(['pest', 'tests'])
+        ->and(Settings::$stepsOverride)->toBe(9);
 });
 
 it('accepts --steps with a separate value', function () {
@@ -47,7 +46,7 @@ it('prints one line per exploration after the run in compact mode', function () 
 });
 
 it('merges the lines of all workers after the run with --parallel and leaves no file behind', function () {
-    $temp = Support::replayFolder().'/tmp';
+    $temp = sys_get_temp_dir().'/pest-states-plugin-'.bin2hex(random_bytes(4));
     mkdir($temp);
 
     [$code, $output] = Support::pest([Support::PASSING_RULES, '--parallel', '--processes=2'], temp: $temp);
@@ -57,6 +56,8 @@ it('merges the lines of all workers after the run with --parallel and leaves no 
         ->and($output)->toMatch('/it keeps three rules in one exploration  2 states · complete · \d+\.\d\ds/')
         ->and($output)->toMatch('/it counts  2 states · complete · \d+\.\d\ds/')
         ->and(glob($temp.'/pest-states-*') ?: [])->toBe([]);
+
+    rmdir($temp);
 });
 
 it('leaves the line of a failing test as it was, and fails the run', function () {
@@ -71,35 +72,4 @@ it('stops the search at the depth given with --steps in a real run', function ()
     [$code] = Support::pest([Support::BROKEN_RULE, '--steps=1']);
 
     expect($code)->toBe(0);
-});
-
-it('writes a replay file by default in a real run', function () {
-    $replay = Support::replayFolder().'/BrokenRuleNeverCountsToTwoTest.php';
-
-    Support::pest([Support::BROKEN_RULE], replays: true);
-
-    expect($replay)->toBeFile();
-});
-
-it('reads the replay folder from PEST_STATES_REPLAYS', function () {
-    Settings::folders()->replay = null;
-    putenv('PEST_STATES_REPLAYS=/somewhere/replays/');
-
-    try {
-        expect(Settings::folders()->replayFolder())->toBe('/somewhere/replays');
-        Settings::folders()->replay = '/set/in/code';
-        expect(Settings::folders()->replayFolder())->toBe('/set/in/code');
-    } finally {
-        putenv('PEST_STATES_REPLAYS');
-    }
-});
-
-it('sets the replay folder with states()->replaysIn, relative to the file that calls it', function () {
-    Settings::folders()->replay = null;
-
-    states()->replaysIn('/absolute/replays/');
-    expect(Settings::folders()->replayFolder())->toBe('/absolute/replays');
-
-    states()->replaysIn('out');
-    expect(Settings::folders()->replayFolder())->toBe(__DIR__.'/out');
 });

@@ -6,8 +6,6 @@ namespace Eznix86\PestStates;
 
 final class Folders
 {
-    public ?string $replay = null;
-
     /**
      * @var array<string, int>
      */
@@ -51,17 +49,6 @@ final class Folders
     public function maxSteps(string $testFile, ?int $explicit): int
     {
         return $explicit ?? $this->deepest($this->steps, $testFile) ?? Settings::DEFAULT_MAX_STEPS;
-    }
-
-    public function replayFolder(): ?string
-    {
-        if ($this->replay !== null) {
-            return $this->replay;
-        }
-
-        $environment = getenv('PEST_STATES_REPLAYS');
-
-        return is_string($environment) && $environment !== '' ? rtrim($environment, DIRECTORY_SEPARATOR) : null;
     }
 
     /**

@@ -54,14 +54,6 @@ final class Product extends Model
         DB::transaction(fn () => $this->sell(self::query()->lockForUpdate()->find($this->id)));
     }
 
-    public function readThenLockedPurchase(): void
-    {
-        DB::transaction(function (): void {
-            self::query()->find($this->id);
-            $this->sell(self::query()->lockForUpdate()->find($this->id));
-        });
-    }
-
     public function lockedInTurn(): void
     {
         DB::transaction(function (): void {

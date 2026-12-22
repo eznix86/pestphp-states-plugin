@@ -6,7 +6,6 @@ namespace Eznix86\PestStates;
 
 use Closure;
 use Eznix86\PestStates\Report\Hints;
-use Eznix86\PestStates\Report\ReplayWriter;
 use Eznix86\PestStates\Report\Trace;
 use Eznix86\PestStates\Result\Failure;
 use Eznix86\PestStates\Result\FailureKind;
@@ -344,8 +343,6 @@ final class Builder
             return;
         }
 
-        $saved = Settings::$writeReplays ? (new ReplayWriter)->write($this->spec, $result->failure) : null;
-
-        throw new ExpectationFailedException(Trace::render($this->spec, $result, Hints::for($result->failure), $saved));
+        throw new ExpectationFailedException(Trace::render($this->spec, $result, Hints::for($result->failure)));
     }
 }

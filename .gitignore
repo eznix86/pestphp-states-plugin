@@ -11,4 +11,3 @@ coverage.xml
 *.swo
 .phpunit.cache
 tests/Scratch/
-/.replays/

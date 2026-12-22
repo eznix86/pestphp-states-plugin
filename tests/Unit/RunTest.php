@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use Eznix86\PestStates\Run;
-use Eznix86\PestStates\ScriptedRun;
 use Eznix86\PestStates\Spec\CallSpec;
 
 it('follows the prefix and then takes the first option and records it as new', function () {
@@ -16,7 +15,7 @@ it('follows the prefix and then takes the first option and records it as new', f
         ->and($run->defaults())->toBe([['position' => 1, 'count' => 2, 'step' => 0]]);
 });
 
-it('refuses a replay whose choices changed', function () {
+it('refuses a recorded choice that is no longer an option', function () {
     $run = new Run([2]);
 
     expect(fn () => $run->choose('a', ['x', 'y']))->toThrow(LogicException::class, 'not deterministic');
@@ -66,7 +65,7 @@ it('refuses a choice with no option', function () {
     expect(fn () => (new Run)->choose('empty', []))->toThrow(LogicException::class, 'Choice [empty] has no options.');
 });
 
-it('reduces races, unlike a replay of a script', function () {
+it('reduces races unless it is built not to', function () {
     expect((new Run)->reduces())->toBeTrue()
-        ->and((new ScriptedRun([], []))->reduces())->toBeFalse();
+        ->and((new Run([], false))->reduces())->toBeFalse();
 });

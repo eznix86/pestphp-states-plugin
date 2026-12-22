@@ -25,7 +25,7 @@ use Throwable;
 
 final class Trace
 {
-    public static function render(Spec $spec, Result $result, ?string $hint, ?string $saved): string
+    public static function render(Spec $spec, Result $result, ?string $hint): string
     {
         $failure = $result->failure;
         assert($failure instanceof Failure);
@@ -51,10 +51,6 @@ final class Trace
 
         if ($result->seed !== null) {
             $lines[] = '  Random run: repeat it with --random --seed='.$result->seed;
-        }
-
-        if ($saved !== null) {
-            $lines[] = '  Saved replay: '.self::relative($saved);
         }
 
         return implode("\n", $lines);

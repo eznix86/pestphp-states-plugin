@@ -92,7 +92,7 @@ final class RealConnections
                 throw $e;
             }
 
-            throw new LogicException(sprintf('onConnection() empties [%s] before each replay, but another connection holds them. A transaction left open by the test (RefreshDatabase) blocks this: use DatabaseTruncation for this test.', implode(', ', $tables)), previous: $e);
+            throw new LogicException(sprintf('onConnection() empties [%s] before each run, but another connection holds them. A transaction left open by the test (RefreshDatabase) blocks this: use DatabaseTruncation for this test.', implode(', ', $tables)), previous: $e);
         }
     }
 
@@ -170,7 +170,7 @@ final class RealConnections
     {
         foreach ($tables as $table) {
             if ($this->main->table($table)->exists()) {
-                throw new LogicException(sprintf('onConnection() empties [%s] before each replay, and [%s] holds rows. Point the connection at a test database.', implode(', ', $tables), $table));
+                throw new LogicException(sprintf('onConnection() empties [%s] before each run, and [%s] holds rows. Point the connection at a test database.', implode(', ', $tables), $table));
             }
         }
     }

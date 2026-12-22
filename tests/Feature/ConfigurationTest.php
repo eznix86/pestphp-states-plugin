@@ -40,11 +40,10 @@ it('returns every per-run flag to its default on reset', function () {
     Settings::$random = true;
     Settings::$seed = 7;
     Settings::$walks = 3;
-    Settings::$writeReplays = false;
     Settings::reset();
 
-    expect([Settings::$stepsOverride, Settings::$random, Settings::$seed, Settings::$walks, Settings::$writeReplays])
-        ->toBe([null, false, null, Settings::DEFAULT_WALKS, true]);
+    expect([Settings::$stepsOverride, Settings::$random, Settings::$seed, Settings::$walks])
+        ->toBe([null, false, null, Settings::DEFAULT_WALKS]);
 });
 
 it('puts the tests of a configured folder in the states group', function () {

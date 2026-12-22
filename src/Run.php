@@ -76,9 +76,8 @@ class Run
 
     /**
      * @param  list<int>  $options
-     * @param  array<int, string>  $kinds
      */
-    public function schedule(array $options, array $kinds): int
+    public function schedule(array $options): int
     {
         $event = $this->choose('schedule', $options);
 
@@ -102,11 +101,6 @@ class Run
         return $options[$index];
     }
 
-    protected function cursor(): int
-    {
-        return $this->cursor;
-    }
-
     protected function record(int $index, int $count): void
     {
         if ($this->exhausted()) {
@@ -124,7 +118,7 @@ class Run
 
     protected function within(string $label, int $index, int $count): int
     {
-        return $index < $count ? $index : throw new LogicException(sprintf('Choice [%s] changed between replays: option %d of %d. The subject is not deterministic.', $label, $index, $count));
+        return $index < $count ? $index : throw new LogicException(sprintf('Choice [%s] changed between runs: option %d of %d. The subject is not deterministic.', $label, $index, $count));
     }
 
     /**

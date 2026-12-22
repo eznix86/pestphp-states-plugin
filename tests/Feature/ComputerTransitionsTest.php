@@ -106,21 +106,3 @@ it('reaches the wake bug through the power button, whose meaning depends on the 
 
     computer([], ...$calls)()->maxSteps(5)->toNever($rule);
 });
-
-it('replays the low battery path with the fake outcomes in order and fails on the buggy computer', function () {
-    $replay = fn (bool $lowBatteryPowersOff) => fn () => replay(Computer::class)
-        ->with(lowBatteryPowersOff: $lowBatteryPowersOff)
-        ->fake(PowerSupply::class, ['isStable' => [true]])
-        ->fake(Battery::class, ['level' => [5]])
-        ->call('powerOn')
-        ->call('finishBoot')
-        ->call('unlock', '1234')
-        ->call('edit')
-        ->call('sleep')
-        ->call('wake')
-        ->toNever(fn (Computer $before, Computer $after) => $before->state() === 'sleeping' && $before->hasUnsavedWork() && $after->state() === 'off');
-
-    expect(explorationFailure($replay(true)))->toContain('6  wake()')->toContain('Battery::level → 5');
-
-    $replay(false)();
-});

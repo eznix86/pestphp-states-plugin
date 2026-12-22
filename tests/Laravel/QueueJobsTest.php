@@ -6,12 +6,10 @@ use Carbon\Carbon;
 use Eznix86\PestStates\Clock;
 use Eznix86\PestStates\Queue\PendingJob;
 use Eznix86\PestStates\Result\Step;
-use Eznix86\PestStates\Settings;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Order;
 use Eznix86\PestStates\Tests\Fixtures\NotAllowed;
 use Eznix86\PestStates\Tests\Fixtures\PaymentGateway;
 use Eznix86\PestStates\Tests\Fixtures\TimeoutException;
-use Eznix86\PestStates\Tests\Support;
 
 afterEach(function () {
     Carbon::setTestNow();
@@ -149,24 +147,18 @@ it('treats an exception in a job without tries or failed() by the normal rules',
     $explore(true)();
 });
 
-it('writes a replay for a retried job, a delayed job and a chain, and they run again', function (string $call, array $arguments, string $needle) {
-    Settings::$writeReplays = true;
-    explorationFailure(fn () => expect(Order::factory()->pending())
+it('shows the job of a retry, a delay and a chain in the failing path', function (string $call, array $arguments, string $job) {
+    $message = explorationFailure(fn () => expect(Order::factory()->pending())
         ->withQueue()
         ->fake(PaymentGateway::class, fn ($fake) => $fake->shouldReceive('charge')->mayReturn(new TimeoutException))
         ->canReceive($call)->with(...array_map(fn (mixed $argument): array => [$argument], $arguments))->once()
         ->toNever(fn (Order $order) => $order->status === 'failed' || $order->note === 'abc' || $order->note === 'receipt sent'));
-    $file = glob(Support::replayFolder().'/*.php')[0];
 
-    expect(file_get_contents($file))->toContain($needle);
-
-    [$code, $output] = Support::pest([$file]);
-
-    expect($code)->toBeGreaterThan(0)->and($output)->toContain('toNever broken');
+    expect($message)->toContain('toNever broken')->toContain('job '.$job);
 })->with([
-    'retry' => ['chargeLater', [], '->runJob(\\Eznix86\\PestStates\\Tests\\Fixtures\\Laravel\\FlakyCharge::class)'],
-    'delay' => ['receiptLater', [], '->runJob(\\Eznix86\\PestStates\\Tests\\Fixtures\\Laravel\\SendReceipt::class)'],
-    'chain' => ['chain', [false], '->runJob(\\Eznix86\\PestStates\\Tests\\Fixtures\\Laravel\\ChainLink::class)'],
+    'retry' => ['chargeLater', [], 'FlakyCharge'],
+    'delay' => ['receiptLater', [], 'SendReceipt'],
+    'chain' => ['chain', [false], 'ChainLink'],
 ]);
 
 it('describes a delay in the shortest whole unit', function (int $seconds, string $text) {

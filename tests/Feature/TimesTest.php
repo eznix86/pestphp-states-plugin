@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 use Carbon\Carbon;
 use Eznix86\PestStates\Clock;
-use Eznix86\PestStates\Settings;
 use Eznix86\PestStates\Tests\Fixtures\Shift;
-use Eznix86\PestStates\Tests\Support;
 
 afterEach(function () {
     Clock::$probe = Carbon::class;
@@ -74,29 +72,6 @@ it('puts back the real time after the exploration, also when it fails', function
 it('rejects a time that cannot be read', function () {
     expect(fn () => expect(Shift::class)->canReceive('start')->atTimes('not a time')->toNever(fn () => false))
         ->toThrow(InvalidArgumentException::class, 'atTimes() takes a time of day');
-});
-
-it('writes the time of each step into the replay, and the replay fails on the bug', function () {
-    Settings::$writeReplays = true;
-    explorationFailure(shiftNeverSpansTwoDays('23:59', '00:00'));
-    $file = glob(Support::replayFolder().'/*.php')[0];
-
-    expect(file_get_contents($file))->toContain("->call('start')->at('23:59')")->toContain("->call('end')->at('00:00')");
-
-    [$code, $output] = Support::pest([$file]);
-
-    expect($code)->toBeGreaterThan(0)->and($output)->toContain('toNever broken, after 2 steps');
-});
-
-it('replays a path at the given times', function () {
-    $replay = fn (string $end) => fn () => replay(Shift::class)
-        ->call('start')->at('23:59')
-        ->call('end')->at($end)
-        ->toNever(fn (Shift $shift) => $shift->spansTwoDays());
-
-    expect(explorationFailure($replay('00:00')))->toContain('2  end() at');
-
-    $replay('23:59')();
 });
 
 it('needs a Laravel app for withQueue() on a plain subject', function () {

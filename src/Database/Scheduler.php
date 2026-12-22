@@ -220,47 +220,16 @@ final class Scheduler
             $allowed = [...array_values(array_diff($runnable, $covered)), ...$covered];
             $options = $this->mayCrash ? [...$allowed, ...array_map(fn (int $id): int => -$id, $runnable)] : $allowed;
 
-            $kinds = $this->kinds($runnable);
-            $event = $this->run->schedule($options, $kinds);
+            $event = $this->run->schedule($options);
             $preceding = $this->previous;
             $this->previous = $this->run->reduces() && $event > 0 ? ['fiber' => $event, 'footprints' => $this->footprints($runnable), 'changed' => false] : null;
 
             if ($event < 0) {
                 $this->crash(-$event);
-                $this->recorded($event, $kinds);
-            } elseif ($this->resume($event)) {
-                $this->recorded($event, $kinds);
-
-                if (in_array($event, $covered, true) && self::quiet($preceding) && self::quiet($this->previous)) {
-                    throw new Pruned('Another order of the same queries covers this one.');
-                }
+            } elseif ($this->resume($event) && in_array($event, $covered, true) && self::quiet($preceding) && self::quiet($this->previous)) {
+                throw new Pruned('Another order of the same queries covers this one.');
             }
         }
-    }
-
-    /**
-     * @param  list<int>  $runnable
-     * @return array<int, string>
-     */
-    private function kinds(array $runnable): array
-    {
-        $kinds = [];
-
-        foreach ($runnable as $id) {
-            $statement = $this->pending[$id];
-            $kinds[$id] = trim($statement->type->value.' '.$statement->table);
-        }
-
-        return $kinds;
-    }
-
-    /**
-     * @param  array<int, string>  $kinds
-     */
-    private function recorded(int $event, array $kinds): void
-    {
-        $this->step->schedule[] = $event;
-        $this->step->kinds[] = $kinds[abs($event)];
     }
 
     /**

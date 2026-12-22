@@ -75,7 +75,7 @@ final class Explorer
     /**
      * @param  Closure(Store, list<Step>, array<int, bool>, array<int, int>): ?Failure|null  $atBoundary
      */
-    public function replay(Run $run, ?Closure $atBoundary = null): Outcome
+    public function play(Run $run, ?Closure $atBoundary = null): Outcome
     {
         $this->store->start($this->spec, $run);
 
@@ -175,7 +175,7 @@ final class Explorer
 
         while ($done < $walks->count) {
             $run = new RandomRun($random);
-            $outcome = $this->replay($run);
+            $outcome = $this->play($run);
             $this->coverage->absorb($run);
             $done++;
             $depth = max($depth, count($outcome->steps));
@@ -211,7 +211,7 @@ final class Explorer
             /** @var Item $item */
             $item = $queue->extract();
             $run = $this->run($item->prefix);
-            $outcome = $this->replay($run);
+            $outcome = $this->play($run);
             $this->coverage->absorb($run);
             $paths += $outcome->status === Status::Pruned ? 0 : 1;
             $node = $item->node === null ? null : $nodes[$item->node];
@@ -318,8 +318,8 @@ final class Explorer
     private function looping(Lasso $lasso): Failure
     {
         $edges = $lasso->edges();
-        $replayer = new self($this->spec, $this->store, count($edges) + 1, $this->guard, runs: $this->runs);
-        $outcome = $replayer->replay($this->run(array_merge(...array_map(fn (Edge $edge): array => $edge->tail, $edges))));
+        $player = new self($this->spec, $this->store, count($edges) + 1, $this->guard, runs: $this->runs);
+        $outcome = $player->play($this->run(array_merge(...array_map(fn (Edge $edge): array => $edge->tail, $edges))));
 
         return new Failure(FailureKind::LivenessBroken, $outcome->steps, $lasso->property->rule, loop: count($lasso->prefix), advice: $lasso->advice);
     }
@@ -351,7 +351,7 @@ final class Explorer
 
     private function stalled(Node $node): ?Failure
     {
-        $outcome = $this->replay($this->run($node->taken), function (Store $store, array $steps, array $triggered, array $counts) use ($node): ?Failure {
+        $outcome = $this->play($this->run($node->taken), function (Store $store, array $steps, array $triggered, array $counts) use ($node): ?Failure {
             if ($this->need($counts) > 0) {
                 return null;
             }

@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use Eznix86\PestStates\Settings;
 use Eznix86\PestStates\Stats;
 use Eznix86\PestStates\Tests\Fixtures\Checkout;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Order;
@@ -10,7 +9,6 @@ use Eznix86\PestStates\Tests\Fixtures\Laravel\Payment;
 use Eznix86\PestStates\Tests\Fixtures\NotAllowed;
 use Eznix86\PestStates\Tests\Fixtures\PaymentGateway;
 use Eznix86\PestStates\Tests\Fixtures\TimeoutException;
-use Eznix86\PestStates\Tests\Support;
 use Illuminate\Support\Facades\DB;
 
 function doubleChargeOnOrders(): Closure
@@ -97,18 +95,4 @@ it('skips a state that was seen, and ignoring() makes columns not count as state
     [$withNote, $ignoringNote] = array_slice(Stats::all(), -2);
 
     expect($withNote->states)->toBe(4)->and($ignoringNote->states)->toBe(1);
-});
-
-it('writes a replay that fails on the double charge', function () {
-    Settings::$writeReplays = true;
-    explorationFailure(doubleChargeOnOrders());
-    $file = glob(Support::replayFolder().'/*.php')[0];
-
-    expect(file_get_contents($file))
-        ->toContain('replay(Order::factory()->pending())')
-        ->toContain('->watching(\Eznix86\PestStates\Tests\Fixtures\Laravel\Payment::class)');
-
-    [$code, $output] = Support::pest([$file]);
-
-    expect($code)->toBeGreaterThan(0)->and($output)->toContain('toNever broken, after 2 steps');
 });

@@ -2,11 +2,9 @@
 
 declare(strict_types=1);
 
-use Eznix86\PestStates\Settings;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Order;
 use Eznix86\PestStates\Tests\Fixtures\NotAllowed;
 use Eznix86\PestStates\Tests\Fixtures\PaymentGateway;
-use Eznix86\PestStates\Tests\Support;
 use Illuminate\Support\Facades\Queue;
 
 function cancelledOrderCharged(bool $guarded): Closure
@@ -78,27 +76,6 @@ it('puts the real queue back after the exploration', function () {
     cancelledOrderCharged(guarded: true)();
 
     expect(app('queue'))->toBe($queue)->and(Queue::getFacadeRoot())->toBe($queue);
-});
-
-it('writes a replay with the job in it that fails on the bug and passes on the fix', function () {
-    Settings::$writeReplays = true;
-    explorationFailure(cancelledOrderCharged(guarded: false));
-    $file = glob(Support::replayFolder().'/*.php')[0];
-
-    expect(file_get_contents($file))
-        ->toContain('->withQueue()')
-        ->toContain("->call('checkout', false)")
-        ->toContain('->runJob(\Eznix86\PestStates\Tests\Fixtures\Laravel\ChargeOrder::class)');
-
-    [$red, $output] = Support::pest([$file]);
-
-    expect($red)->toBeGreaterThan(0)->and($output)->toContain('toNever broken, after 3 steps')->and($output)->toContain('3  job ChargeOrder');
-
-    file_put_contents($file, str_replace("->call('checkout', false)", "->call('checkout', true)", (string) file_get_contents($file)));
-
-    [$green] = Support::pest([$file]);
-
-    expect($green)->toBe(0);
 });
 
 it('does not call a state stuck while a queued job can still run', function () {
