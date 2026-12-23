@@ -72,6 +72,30 @@ Every path starts again from this state. `with()` before `canReceive()` sets con
 
 Mistake: a rule reads state the subject never exposes. Fix: add a getter (`balance()`, `isPaid()`) and read it in the rule.
 
+Mistake: the service takes models as arguments (`charge(Order $order)`), so there is nothing to build. Fix: write a wrapper class with one method per call and getters for the rules. Its constructor must find or create the same rows on every path:
+
+```php
+final class OrderScenario
+{
+    public function __construct()
+    {
+        Order::query()->find(1) ?? Order::factory()->create(['id' => 1]);
+    }
+
+    public function charge(): void
+    {
+        app(OrderService::class)->charge(Order::findOrFail(1));
+    }
+
+    public function isPaid(): bool
+    {
+        return Order::findOrFail(1)->status === 'paid';
+    }
+}
+```
+
+Mistake: `Order::firstOrCreate(['id' => 1], Order::factory()->create()->toArray())` creates a new row on every path, because the argument runs first. Fix: `find(1) ?? factory()->create(['id' => 1])`.
+
 ## Calls
 
 ```php
@@ -146,6 +170,8 @@ toNever broken, after 2 steps
 
 Under Laravel the fake is bound in the container. A fake must end with `mayReturn()`, or the test throws "has no outcomes". It must also list every method the code can reach, void ones too (`shouldReceive('send')->mayReturn(null)`). Mistake: leaving `send()` out. Fix: add it, or the call fails as `Received Mailer::send(), but no expectations were specified`. To stub a method on the subject itself, call `shouldReceive('fetchRate')->mayReturn(1.0, 1.2)` on `expect(...)` directly. Add the timeout outcome: the bug above only shows when the fake can time out.
 
+Mistake: `fake(PaymentGateway::class, 'gatewayThatMayFail')` or an array as the second argument throws a `TypeError`. Fix: pass a closure, `fn ($fake) => gatewayThatMayFail($fake)`.
+
 ## State that counts: watching, ignoring
 
 For an Eloquent subject, the subject row is the state. Add the tables a rule reads, and drop columns that only add noise:
@@ -156,6 +182,27 @@ For an Eloquent subject, the subject row is the state. Add the tables a rule rea
 ```
 
 A plain class that wraps services has no row of its own. Without `watching(Model::class, ...)` its database writes are not part of the state: the printed path shows no table change, and `onEveryStep` gets the same live database for `$before` and `$after`, so a rule like `$after->stored() > $before->stored()` passes silently. Fix: watch the tables the rules read, and keep the values an `onEveryStep` rule compares on public properties of the subject (`public int $paid`). `strict()` fails on the note "Calls write to tables that are not part of the state: payments. Add watching(...) so rules see those changes."
+
+Mistake: an `onEveryStep` rule on a wrapper compares values the wrapper reads live, so `$before` and `$after` match. Fix: keep each compared value in a public property and refresh it after every call, even when the call throws:
+
+```php
+public int $payments = 0;
+
+public function charge(): void
+{
+    try {
+        app(OrderService::class)->charge(Order::findOrFail(1));
+    } finally {
+        $this->payments = Payment::count();
+    }
+}
+```
+
+```php
+->onEveryStep(fn (OrderScenario $before, OrderScenario $after) => $after->payments >= $before->payments)
+```
+
+In a race each request has its own copy of the wrapper, so a `toNever` rule must call a getter that reads the database, not a property.
 
 Mistake: a rule reads `$order->payments()->count()` but `Payment` is not watched. Fix: add `watching(Payment::class)`. Mistake: a free text column with many values blows up the search. Fix: `ignoring()` it. Three values of `note` give 4 states, and `ignoring('note')` gives 1.
 
@@ -237,7 +284,7 @@ Read `references/races.md` before you write `concurrently(n)` or `onConnection()
 ## Crashes, queues, time
 
 - `->mayCrash()`: the process may die before any query. Uncommitted work is lost. Finds half-done work (debit without credit).
-- `->withQueue()`: dispatched jobs become steps that run later, before or after any other call. Finds a charge job that runs after a cancel. Laravel only.
+- `->withQueue()`: dispatched jobs become steps that run later, before or after any other call. Finds a charge job that runs after a cancel. A job that throws is retried as a later step up to its `$tries`, then `failed()` runs. A job with no `$tries` and no `failed()` follows the normal rules: listed in `mayThrow()` it is refused, otherwise it is a failure. Laravel only.
 - `->atTimes('09:00', '23:59', '00:00')`: `now()` takes each value at each step, forward only. Needs `nesbot/carbon`.
 
 ## Limits and settings
@@ -253,6 +300,8 @@ states()->maxSteps(6)->maxStates(100000)->strict()->in('States');   // tests/Pes
 | `states()->in('Folder')` | Applies settings to a folder. It throws when the folder is missing. |
 | `strict()` | Fails the test on coverage notes (calls always refused, fake outcomes never reached). |
 | `--random --seed=42 --walks=1000` | Walks random paths when the full search is too big. |
+
+Mistake: a run is slow or uses a lot of memory. Fix, in this order: lower `maxSteps`, then cap calls with `atMost()->once()`, then give fewer values. A `concurrently()` step has no count limit, so only `maxSteps` bounds it. With `atTimes()`, when the steps outnumber the times the clock moves on to the next day.
 
 Output tells you what was proven: `312 states · complete` means every state reachable from your calls and values was checked. `6 steps (bounded)` means `maxSteps` cut the search, so raise `--steps` to look further. `complete` is true only for what you listed.
 

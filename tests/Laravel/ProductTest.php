@@ -26,7 +26,7 @@ it('finds the oversell and shows what each request ran', function () {
         ->toContain('#2  select * from products where products.id = 1 limit 1')
         ->toContain('#1  update products set stock = 0 where products.id = 1')
         ->toContain('#2  update products set stock = 0 where products.id = 1')
-        ->toContain('Hint: Both requests read products before either wrote it, with no lock. Lock the row with ->lockForUpdate() inside DB::transaction().');
+        ->toContain('Hint: Both requests read products, and one wrote it after the other had read, with no lock. Lock the row with ->lockForUpdate() inside DB::transaction().');
 
     $queries = array_values(array_filter(explode("\n", $message), fn (string $line): bool => str_contains($line, '#') && str_contains($line, 'products')));
     $firstWrite = array_search(true, array_map(fn (string $line): bool => str_contains($line, 'update'), $queries), true);

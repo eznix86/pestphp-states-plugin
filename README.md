@@ -307,7 +307,7 @@ expect(Product::factory()->stocked(1))
    #1  update products set stock = 0 where products.id = 1
    #2  update products set stock = 0 where products.id = 1
 
-Hint: Both requests read products before either wrote it, with no lock.
+Hint: Both requests read products, and one wrote it after the other had read, with no lock.
 Lock the row with ->lockForUpdate() inside DB::transaction().
 ```
 
@@ -355,7 +355,7 @@ The process may die before any query. Uncommitted work is lost, and committed wo
 
 Dispatched jobs do not run at once. Each one becomes a step that can run later, before or after any other call. This finds bugs such as a charge job that runs after the order was cancelled.
 
-Delays, `afterCommit`, closure jobs, chains, retries (`$tries`) and `failed()` are all supported. Laravel only.
+Delays, `afterCommit`, closure jobs, chains, retries (`$tries`) and `failed()` are all supported. A job that throws is retried as a later step up to its `$tries`, then `failed()` runs. A job with no `$tries` and no `failed()` follows the normal rules: listed in `mayThrow()` it is refused, otherwise it is a failure. Laravel only.
 
 ## Time
 

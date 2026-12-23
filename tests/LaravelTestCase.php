@@ -59,7 +59,7 @@ abstract class LaravelTestCase extends TestCase
                 'username' => getenv('DB_USERNAME') ?: 'postgres',
                 'password' => getenv('DB_PASSWORD') ?: '',
             ],
-            default => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => ''],
+            default => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '', 'foreign_key_constraints' => true],
         });
     }
 

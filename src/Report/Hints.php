@@ -54,29 +54,37 @@ final class Hints
             return null;
         }
 
-        $readers = [];
+        $reads = [];
 
-        foreach ($step->queries as $query) {
-            if ($query->table === null) {
+        foreach ($step->queries as $index => $query) {
+            if ($query->table !== null && $query->type === QueryType::Select && ! $query->locked) {
+                $reads[$query->table][$query->fiber] ??= $index;
+            }
+        }
+
+        $conflicts = [];
+
+        foreach ($step->queries as $index => $query) {
+            if ($query->table === null || ! $query->type->writes() || ! isset($reads[$query->table][$query->fiber])) {
                 continue;
             }
 
-            if ($query->type->writes()) {
-                break;
-            }
-
-            if ($query->type === QueryType::Select && ! $query->locked) {
-                $readers[$query->table][$query->fiber] = true;
+            if (array_any($reads[$query->table], fn (int $read, int $fiber): bool => $fiber !== $query->fiber && $read < $index)) { // @pest-mutate-ignore: SmallerToSmallerOrEqual
+                $conflicts[] = $query->table;
             }
         }
 
-        foreach ($readers as $table => $fibers) {
-            if (count($fibers) > 1) {
-                return sprintf('Both requests read %s before either wrote it, with no lock. Lock the row with ->lockForUpdate() inside DB::transaction().', $table);
-            }
+        if ($conflicts === []) {
+            return null;
         }
 
-        return null;
+        $tables = array_unique($conflicts);
+
+        return sprintf(
+            'Both requests read %s, and one wrote %s after the other had read, with no lock. Lock the row with ->lockForUpdate() inside DB::transaction().',
+            implode(', ', $tables),
+            count($tables) > 1 ? 'them' : 'it',
+        );
     }
 
     private static function deadlock(Failure $failure): string

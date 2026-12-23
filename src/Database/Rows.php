@@ -54,7 +54,7 @@ final class Rows
                 $row[(string) $column] = $value;
             }
 
-            $rows[(string) json_encode(array_map(fn (string $key): mixed => $row[$key] ?? null, $keys))] = $row;
+            $rows[$this->identity($keys, $row)] = $row;
         }
 
         return $rows;
@@ -75,18 +75,74 @@ final class Rows
 
     public function revert(Delta $delta): void
     {
-        $this->remove($delta->table, $delta->added);
-        $this->add($delta->table, $delta->removed);
+        $this->move($delta->table, $delta->added, $delta->removed);
     }
 
     public function reapply(Delta $delta): void
     {
-        $this->remove($delta->table, $delta->removed);
-        $this->add($delta->table, $delta->added);
+        $this->move($delta->table, $delta->removed, $delta->added);
     }
 
     /**
+     * @param  list<array<string, mixed>>  $from
+     * @param  list<array<string, mixed>>  $to
+     */
+    private function move(string $table, array $from, array $to): void
+    {
+        $keys = $this->keys($table);
+        $before = $this->identified($keys, $from);
+        $after = $this->identified($keys, $to);
+
+        $this->remove($table, array_diff_key($before, $after));
+
+        foreach (array_intersect_key($after, $before) as $row) { // @pest-mutate-ignore: UnwrapArrayIntersectKey
+            $this->update($table, $keys, $row);
+        }
+
+        $this->add($table, array_diff_key($after, $before));
+    }
+
+    /**
+     * @param  list<string>  $keys
      * @param  list<array<string, mixed>>  $rows
+     * @return array<string, array<string, mixed>>
+     */
+    private function identified(array $keys, array $rows): array
+    {
+        $identified = [];
+
+        foreach ($rows as $row) {
+            $identified[$this->identity($keys, $row)] = $row;
+        }
+
+        return $identified;
+    }
+
+    /**
+     * @param  list<string>  $keys
+     * @param  array<string, mixed>  $row
+     */
+    private function identity(array $keys, array $row): string
+    {
+        return json_encode(array_map(fn (string $key): mixed => $row[$key] ?? null, $keys), JSON_THROW_ON_ERROR);
+    }
+
+    /**
+     * @param  list<string>  $keys
+     * @param  array<string, mixed>  $row
+     */
+    private function update(string $table, array $keys, array $row): void
+    {
+        $values = array_diff_key($row, array_flip($keys)); // @pest-mutate-ignore: UnwrapArrayDiffKey,UnwrapArrayFlip
+        $grammar = $this->connection->getQueryGrammar();
+        $set = implode(', ', array_map(fn (string $column): string => $grammar->wrap($column).' = ?', array_keys($values)));
+        $where = implode(' and ', array_map(fn (string $key): string => $grammar->wrap($key).' = ?', $keys));
+
+        $this->run('update '.$this->wrap($table).' set '.$set.' where '.$where, [...array_values($values), ...array_map(fn (string $key): mixed => $row[$key] ?? null, $keys)]);
+    }
+
+    /**
+     * @param  array<array<string, mixed>>  $rows
      */
     private function remove(string $table, array $rows): void
     {
@@ -99,7 +155,7 @@ final class Rows
     }
 
     /**
-     * @param  list<array<string, mixed>>  $rows
+     * @param  array<array<string, mixed>>  $rows
      */
     private function add(string $table, array $rows): void
     {

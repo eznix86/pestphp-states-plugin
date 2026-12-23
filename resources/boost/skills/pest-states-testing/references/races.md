@@ -17,7 +17,7 @@ toNever broken, after 1 step
      #2  select * from products where products.id = 1 limit 1
      #1  update products set stock = 0 where products.id = 1
      ...
-  Hint: Both requests read products before either wrote it, with no lock. Lock the row with ->lockForUpdate() inside DB::transaction().
+  Hint: Both requests read products, and one wrote it after the other had read, with no lock. Lock the row with ->lockForUpdate() inside DB::transaction().
 ```
 
 After the fix (`DB::transaction(fn () => Product::query()->lockForUpdate()->find($id) ...)`) the same test passes. `concurrently(n)` needs at least 2 requests and comes right after `canReceive()`. A race is one step.
@@ -61,6 +61,18 @@ expect(Order::factory()->pending())
 ```
 
 This fails when `shipThenMarkPaid()` writes `status`, then `note`, as two autocommit updates. The fix is to write both in one `DB::transaction()`. The test then passes.
+
+Pick the rule by when the broken state matters:
+
+- `toNever`: no other request may ever see the broken state. It is checked at every commit inside the race, so a rule that spans several separate autocommit writes fires between them.
+- `toEndUp`: the rule only has to hold once the work is done. It is checked at the end of the race.
+
+```php
+->canReceive('shipThenMarkPaid')->concurrently(2)->once()
+->toEndUp(fn (Order $o) => $o->status !== 'shipped' || $o->note === 'paid');
+```
+
+The same test with `toNever` fails between the two writes. A rule on a wrapper in a race must call a getter that reads the database: each request has its own copy of the wrapper, so its public properties do not show what the other request wrote.
 
 Each request gets its own copy of the subject and its own container singletons. Only the database, the fakes and static properties are shared.
 
