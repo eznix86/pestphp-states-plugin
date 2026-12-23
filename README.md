@@ -95,7 +95,7 @@ pest()->extend(TestCase::class)
 
 Laravel is optional. Plain PHP classes work without it, but each class under test must be autoloadable, for example with a PSR-4 entry in `composer.json`.
 
-The package ships a Laravel Boost skill, `pest-states-testing`. Run `php artisan boost:install` or `php artisan boost:update` to give it to your AI agent.
+The package ships a Laravel Boost skill, `pest-states-testing`. Run `php artisan boost:update` in a terminal and select `eznix86/pestphp-states-plugin` when Boost lists the new package. The Composer hook skips this prompt, so run the command yourself.
 
 Create a new state test:
 

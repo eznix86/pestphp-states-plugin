@@ -20,7 +20,7 @@ vendor/bin/pest --init                                   # only when tests/Pest.
 mkdir tests/States
 ```
 
-In `tests/Pest.php`:
+In `tests/Pest.php`. A fresh Laravel app already has a `pest()->extend(TestCase::class)` block for `Feature`: add `'States'` to its `in()` and uncomment its `RefreshDatabase` line, so there is one block:
 
 ```php
 states()->maxSteps(6)->in('States');   // throws when the folder does not exist
@@ -30,7 +30,7 @@ pest()->extend(TestCase::class)        // Laravel: run the folder with your test
     ->in('Feature', 'States');
 ```
 
-Create a test and run it:
+Create a test and run it. Write `--subject` without quotes, as below: quoted, the double backslashes end up in the generated `use` line.
 
 ```bash
 php artisan make:state-test CheckoutTest --subject=App\\Services\\Checkout
