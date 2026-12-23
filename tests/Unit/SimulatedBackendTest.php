@@ -126,13 +126,11 @@ it('looks at the committed state only, and puts everything back afterwards', fun
     simulatedWrite($connection, $backend, 2, "insert into items (id, v) values (2, 'b')");
     $seen = [];
 
-    $backend->committed(function () use ($connection, $backend, &$seen): void {
-        $seen[] = storedRows($connection);
-        $backend->executed();
+    $backend->committed(function () use ($connection, &$seen): void {
         $seen[] = storedRows($connection);
     });
 
-    expect($seen)->toBe([['1:a'], ['1:a']])
+    expect($seen)->toBe([['1:a']])
         ->and(storedRows($connection))->toBe(['1:a', '2:b']);
 });
 
@@ -144,7 +142,6 @@ it('puts the uncommitted writes back after a look that fails, and stops looking'
         ->and(storedRows($connection))->toBe(['1:a']);
 
     $backend->committed(fn () => null);
-    $backend->executed();
 
     expect(storedRows($connection))->toBe(['1:a']);
 });

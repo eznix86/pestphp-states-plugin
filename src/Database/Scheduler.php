@@ -11,7 +11,6 @@ use Eznix86\PestStates\Result\Step;
 use Eznix86\PestStates\Run;
 use Fiber;
 use Illuminate\Database\Connection;
-use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Database\Events\TransactionRolledBack;
@@ -160,13 +159,6 @@ final class Scheduler
         Fiber::suspend();
     }
 
-    public function executedOn(Connection $connection): void
-    {
-        if ($this->backend->owns($connection)) {
-            $this->simulation?->executed();
-        }
-    }
-
     public function stall(): void
     {
         $id = $this->currentId() ?? throw new LogicException('A blocked statement must come from a request.');
@@ -195,7 +187,6 @@ final class Scheduler
 
         self::$listening[$events] = true;
 
-        $events->listen(QueryExecuted::class, static fn (QueryExecuted $event) => self::$current?->executedOn($event->connection));
         $events->listen(TransactionBeginning::class, static fn (TransactionBeginning $event) => self::$current?->transaction('begin', $event->connection));
         $events->listen(TransactionCommitted::class, static fn (TransactionCommitted $event) => self::$current?->transaction('commit', $event->connection));
         $events->listen(TransactionRolledBack::class, static fn (TransactionRolledBack $event) => self::$current?->transaction('rollback', $event->connection));

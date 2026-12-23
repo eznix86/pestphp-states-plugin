@@ -137,7 +137,7 @@ final class SimulatedBackend implements Simulation
         }
     }
 
-    public function executed(): void
+    private function executed(): void
     {
         if ($this->viewing) {
             return;

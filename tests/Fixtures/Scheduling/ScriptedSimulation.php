@@ -32,7 +32,5 @@ final class ScriptedSimulation implements Simulation
 
     public function commit(int $id): void {}
 
-    public function executed(): void {}
-
     public function undo(int $id, int $mark): void {}
 }
