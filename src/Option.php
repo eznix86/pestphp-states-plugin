@@ -7,13 +7,16 @@ namespace Eznix86\PestStates;
 use Eznix86\PestStates\Liveness\Action;
 use Eznix86\PestStates\Report\Trace;
 use Eznix86\PestStates\Result\Step;
+use Eznix86\PestStates\Spec\CallSpec;
 use Eznix86\PestStates\Spec\Spec;
+use LogicException;
 
 final readonly class Option
 {
     /**
      * @param  list<mixed>  $arguments
      * @param  array{class: string, position: int, label: string}|null  $job
+     * @param  list<array{method: string, arguments: list<mixed>}>  $racers
      */
     private function __construct(
         public int $id,
@@ -23,6 +26,7 @@ final readonly class Option
         public ?int $limit,
         public int $times,
         public ?array $job,
+        public array $racers = [],
     ) {}
 
     /**
@@ -33,12 +37,42 @@ final readonly class Option
         $options = [];
 
         foreach ($spec->calls as $call => $callSpec) {
+            $partner = $callSpec->with === null ? null : self::partner($spec, $callSpec);
+
             foreach ($callSpec->combinations() as $arguments) {
-                $options[] = new self(count($options), $call, $callSpec->method, $arguments, $callSpec->limit, $callSpec->concurrent, null);
+                if (! $partner instanceof CallSpec) {
+                    $options[] = new self(count($options), $call, $callSpec->method, $arguments, $callSpec->limit, $callSpec->concurrent, null);
+
+                    continue;
+                }
+
+                foreach ($partner->combinations() as $other) {
+                    $racers = [['method' => $callSpec->method, 'arguments' => $arguments], ['method' => $partner->method, 'arguments' => $other]];
+                    $options[] = new self(count($options), $call, $callSpec->method, $arguments, $callSpec->limit, 2, null, $racers);
+                }
             }
         }
 
         return $options;
+    }
+
+    private static function partner(Spec $spec, CallSpec $call): CallSpec
+    {
+        $partner = array_find($spec->calls, fn (CallSpec $other): bool => $other->method === $call->with);
+
+        if (! $partner instanceof CallSpec) {
+            throw new LogicException(sprintf('concurrently(with: \'%s\') needs canReceive(\'%s\') in the same chain.', $call->with, $call->with));
+        }
+
+        if ($partner === $call) {
+            throw new LogicException(sprintf('concurrently(with: \'%s\') names its own call: use concurrently(2).', $call->with));
+        }
+
+        if ($partner->with !== null || $partner->concurrent > 1) {
+            throw new LogicException(sprintf('concurrently(with: \'%s\') needs a plain canReceive(\'%s\'), without concurrently().', $call->with, $call->with));
+        }
+
+        return $partner;
     }
 
     /**
@@ -60,7 +94,7 @@ final readonly class Option
             return new Step('job', [], job: $this->job['class'], label: $this->job['label'], position: $this->job['position']);
         }
 
-        return new Step($this->method, $this->arguments, times: $this->times);
+        return new Step($this->method, $this->arguments, times: $this->times, racers: $this->racers);
     }
 
     /**
@@ -86,6 +120,8 @@ final readonly class Option
 
     public function label(): string
     {
-        return Trace::call($this->method, $this->arguments);
+        $racers = $this->racers === [] ? [['method' => $this->method, 'arguments' => $this->arguments]] : $this->racers;
+
+        return implode(' + ', array_map(fn (array $racer): string => Trace::call($racer['method'], $racer['arguments']), $racers));
     }
 }

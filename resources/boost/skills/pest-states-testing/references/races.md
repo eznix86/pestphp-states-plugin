@@ -22,6 +22,29 @@ toNever broken, after 1 step
 
 After the fix (`DB::transaction(fn () => Product::query()->lockForUpdate()->find($id) ...)`) the same test passes. `concurrently(n)` needs at least 2 requests and comes right after `canReceive()`. A race is one step.
 
+## Two different calls
+
+Use `concurrently(with: 'b')` when two different actions touch the same rows: charge against cancel, renew against cancel.
+
+```php
+expect(Order::factory()->pending())
+    ->canReceive('charge')->concurrently(with: 'cancel')
+    ->canReceive('cancel')
+    ->mayThrow(NotAllowed::class)
+    ->toNever(fn (Order $o) => $o->status === 'cancelled' && $o->note === 'paid');
+```
+
+```
+toNever broken, after 1 step
+  1  #1 charge() and #2 cancel(), running at the same time    status: 'cancelled', note: 'paid'  ✗
+     #1  select status from orders where orders.id = 1 limit 1
+     #2  select note from orders where orders.id = 1 limit 1
+     #1  update orders set note = 'paid' where orders.id = 1
+     #2  update orders set status = 'cancelled' where orders.id = 1
+```
+
+`with:` must name a method that has its own `canReceive()`. It takes its values from that call's `with()` lists, and every pair of values is tried. It is one race of two requests, so it does not take a count. `concurrently(with: 'b')` does not use up the limit of `b`: `b` stays a normal step.
+
 What is checked:
 
 - `toNever` and `onEveryStep` run on the committed rows after each commit, and after each write made outside a transaction.

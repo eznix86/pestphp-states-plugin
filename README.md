@@ -311,6 +311,16 @@ Hint: Both requests read products before either wrote it, with no lock.
 Lock the row with ->lockForUpdate() inside DB::transaction().
 ```
 
+To race two different calls, name the other one with `with:`. It needs its own `canReceive()`, and every pair of values from the two `with()` lists is tried.
+
+```php
+expect(Order::factory()->pending())
+    ->canReceive('charge')->concurrently(with: 'cancel')
+    ->canReceive('cancel')
+    ->mayThrow(NotAllowed::class)
+    ->toNever(fn (Order $o) => $o->status === 'cancelled' && $o->note === 'paid');
+```
+
 `lockForUpdate()`, `sharedLock()` and transactions are respected, so a fixed version passes. Deadlocks are reported.
 
 A request sees its own writes and the rows other requests committed. It does not see rows another request wrote and has not committed (read committed). Queries of different requests that touch different tables or different rows by id are tried in one order only, so races stay cheap.

@@ -261,8 +261,9 @@ final class DatabaseStore implements Store
         }
 
         $target = $this->subjects->target($step, $scope, $id);
+        ['method' => $method, 'arguments' => $arguments] = $step->request($id);
 
-        return fn (): mixed => MethodCall::invoke($target, $step->method, $step->arguments);
+        return fn (): mixed => MethodCall::invoke($target, $method, $arguments);
     }
 
     private function connectionFor(Spec $spec): Connection

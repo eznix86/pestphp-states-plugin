@@ -58,3 +58,45 @@ it('turns a job into a step that names the job', function () {
 it('labels a call the way the trace prints it', function () {
     expect(Option::allOf(transferSpec())[0]->label())->toBe("transfer('alice', 1)");
 });
+
+function racingSpec(?string $with = 'cancel'): Spec
+{
+    $charge = new CallSpec('charge', [[10, 20]]);
+    $charge->with = $with;
+
+    $spec = new Spec(stdClass::class);
+    $spec->calls = [$charge, new CallSpec('cancel', [['soft', 'hard']]), new CallSpec('close')];
+
+    return $spec;
+}
+
+it('pairs every value of the call with every value of the call it races', function () {
+    $options = Option::allOf(racingSpec());
+
+    expect(array_map(fn (Option $option): array => [$option->times, $option->racers], array_slice($options, 0, 4)))->toBe([
+        [2, [['method' => 'charge', 'arguments' => [10]], ['method' => 'cancel', 'arguments' => ['soft']]]],
+        [2, [['method' => 'charge', 'arguments' => [10]], ['method' => 'cancel', 'arguments' => ['hard']]]],
+        [2, [['method' => 'charge', 'arguments' => [20]], ['method' => 'cancel', 'arguments' => ['soft']]]],
+        [2, [['method' => 'charge', 'arguments' => [20]], ['method' => 'cancel', 'arguments' => ['hard']]]],
+    ])->and($options)->toHaveCount(7)
+        ->and($options[0]->label())->toBe('charge(10) + cancel(\'soft\')')
+        ->and($options[0]->step()->request(2))->toBe(['method' => 'cancel', 'arguments' => ['soft']]);
+});
+
+it('keeps the plain call of a method that another call races', function () {
+    expect(array_map(fn (Option $option): string => $option->label(), array_slice(Option::allOf(racingSpec()), 4)))
+        ->toBe(['cancel(\'soft\')', 'cancel(\'hard\')', 'close()']);
+});
+
+it('refuses a race with a method that is not listed, with itself, or with another race', function (Closure $change, string $message) {
+    $spec = racingSpec();
+    $change($spec);
+
+    expect(fn () => Option::allOf($spec))->toThrow(LogicException::class, $message);
+})->with([
+    'an unknown method' => [fn (Spec $spec) => $spec->calls[0]->with = 'refund', "needs canReceive('refund') in the same chain."],
+    'its own method' => [fn (Spec $spec) => $spec->calls[0]->with = 'charge', 'names its own call: use concurrently(2).'],
+    'a call that races too' => [function (Spec $spec) {
+        $spec->calls[1]->concurrent = 2;
+    }, "needs a plain canReceive('cancel'), without concurrently()."],
+]);

@@ -12,6 +12,7 @@ final class Step
      * @param  array<string, string>  $changes
      * @param  array<string, string>  $was
      * @param  list<Query>  $queries
+     * @param  list<array{method: string, arguments: list<mixed>}>  $racers
      */
     public function __construct(
         public readonly string $method,
@@ -28,5 +29,14 @@ final class Step
         public readonly int $position = 0,
         public ?string $time = null,
         public ?string $now = null,
+        public readonly array $racers = [],
     ) {}
+
+    /**
+     * @return array{method: string, arguments: list<mixed>}
+     */
+    public function request(int $id): array
+    {
+        return $this->racers[$id - 1] ?? ['method' => $this->method, 'arguments' => $this->arguments];
+    }
 }

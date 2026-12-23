@@ -12,6 +12,8 @@ final class CallSpec
 
     public int $concurrent = 1;
 
+    public ?string $with = null;
+
     /**
      * @param  list<list<mixed>>  $argumentOptions
      */
@@ -19,6 +21,11 @@ final class CallSpec
         public readonly string $method,
         public array $argumentOptions = [],
     ) {}
+
+    public function races(): bool
+    {
+        return $this->concurrent > 1 || $this->with !== null;
+    }
 
     /**
      * @return list<list<mixed>>

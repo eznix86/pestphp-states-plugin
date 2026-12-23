@@ -299,6 +299,28 @@ final class Order extends Model
         });
     }
 
+    public function chargeNow(bool $locked = false): void
+    {
+        $this->inTurn($locked, function (): void {
+            if (self::query()->whereKey($this->id)->value('status') !== 'pending') {
+                throw new NotAllowed;
+            }
+
+            $this->stamp(['note' => 'paid']);
+        });
+    }
+
+    public function cancelNow(bool $locked = false): void
+    {
+        $this->inTurn($locked, function (): void {
+            if (self::query()->whereKey($this->id)->value('note') === 'paid') {
+                throw new NotAllowed;
+            }
+
+            $this->stamp(['status' => 'cancelled']);
+        });
+    }
+
     public function isPaid(): bool
     {
         return $this->status === 'paid';
@@ -307,6 +329,20 @@ final class Order extends Model
     protected static function newFactory(): Factory
     {
         return OrderFactory::new();
+    }
+
+    private function inTurn(bool $locked, \Closure $work): void
+    {
+        if (! $locked) {
+            $work();
+
+            return;
+        }
+
+        DB::transaction(function () use ($work): void {
+            self::query()->whereKey($this->id)->lockForUpdate()->first();
+            $work();
+        });
     }
 
     /**

@@ -295,6 +295,7 @@ Fix the code, not the rule. Weaken a rule only when the rule was wrong.
 | A known bug really exists | `->not->toNever(...)` |
 | A gateway may fail or time out | `fake()` with `shouldReceive()->mayReturn(...)` |
 | Two requests at the same time | `canReceive('m')->concurrently(2)` |
+| Two different requests at the same time | `canReceive('a')->concurrently(with: 'b')` |
 | Real database locks | `onConnection('mysql')` |
 | A crash in the middle | `mayCrash()` |
 | A job that runs late | `withQueue()` |

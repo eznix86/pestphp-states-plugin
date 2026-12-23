@@ -158,10 +158,24 @@ final class Builder
         return $this;
     }
 
-    public function concurrently(int $requests): self
+    public function concurrently(?int $requests = null, ?string $with = null): self
     {
         if (! $this->lastCall instanceof CallSpec) {
             throw new LogicException('concurrently() must come right after canReceive().');
+        }
+
+        if ($with !== null && $requests !== null) {
+            throw new LogicException('concurrently() takes a request count or with:, not both.');
+        }
+
+        if ($with !== null) {
+            $this->lastCall->with = $with;
+
+            return $this;
+        }
+
+        if ($requests === null) {
+            throw new LogicException('concurrently() needs a request count or with:.');
         }
 
         if ($requests < 2) {

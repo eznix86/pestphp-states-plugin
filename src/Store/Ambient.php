@@ -64,7 +64,7 @@ final class Ambient
             }
         }
 
-        if (! $this->watching && array_any($spec->calls, fn (CallSpec $call): bool => $call->concurrent > 1)) {
+        if (! $this->watching && array_any($spec->calls, fn (CallSpec $call): bool => $call->races())) {
             $this->watching = true;
             $app->make(Dispatcher::class)->listen('Illuminate\\Cache\\Events\\*', fn (): int => $this->touches->count++);
         }

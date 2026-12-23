@@ -31,7 +31,7 @@ final class Stores
         $needsLaravel = $spec->watching !== [] || $spec->mayCrash || $spec->connection !== null || $spec->subject instanceof Factory;
 
         foreach ($spec->calls as $call) {
-            $needsLaravel = $needsLaravel || $call->concurrent > 1;
+            $needsLaravel = $needsLaravel || $call->races();
         }
 
         if ($needsLaravel) {

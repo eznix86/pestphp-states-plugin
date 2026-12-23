@@ -80,6 +80,10 @@ final class Trace
 
     private static function label(Step $step): string
     {
+        if ($step->racers !== []) {
+            return implode(' and ', array_map(fn (array $racer, int $index): string => '#'.($index + 1).' '.self::call($racer['method'], $racer['arguments']), $step->racers, array_keys($step->racers)));
+        }
+
         return $step->job === null ? self::call($step->method, $step->arguments) : ($step->label ?? 'job '.Name::short($step->job));
     }
 
@@ -135,7 +139,7 @@ final class Trace
         foreach ($failure->steps as $index => $step) {
             $rows[] = [
                 (string) ($index + 1),
-                self::label($step).($step->times > 1 ? sprintf(' ×%d, running at the same time', $step->times) : '').($step->now === null ? '' : ' at '.$step->now),
+                self::label($step).($step->times > 1 ? ($step->racers === [] ? sprintf(' ×%d, running at the same time', $step->times) : ', running at the same time') : '').($step->now === null ? '' : ' at '.$step->now),
                 self::fakes($step),
                 $index === $last && $failure->kind === FailureKind::Unexpected && $failure->exception instanceof Throwable
                     ? self::thrown($failure)
