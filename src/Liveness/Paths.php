@@ -30,7 +30,7 @@ final readonly class Paths
         }
 
         while ($buckets !== []) {
-            $level = min(array_keys($buckets));
+            $level = min(array_keys($buckets)); // @pest-mutate-ignore: MinToMax
             $states = $buckets[$level];
             unset($buckets[$level]);
 

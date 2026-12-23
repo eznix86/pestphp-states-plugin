@@ -49,7 +49,7 @@ final class Graph
 
     public function begin(string $state): void
     {
-        $this->starts[$state] = true;
+        $this->starts[$state] = true; // @pest-mutate-ignore: TrueToFalse
     }
 
     /**

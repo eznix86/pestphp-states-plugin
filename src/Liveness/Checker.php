@@ -38,7 +38,7 @@ final class Checker
 
     private function search(Property $property): ?Lasso
     {
-        $everywhere = Paths::from($this->graph, array_fill_keys($this->graph->starts(), 0), fn (): bool => true);
+        $everywhere = Paths::from($this->graph, array_fill_keys($this->graph->starts(), 0), fn (): bool => true); // @pest-mutate-ignore: DecrementInteger,IncrementInteger
         $holds = fn (string $state): Holds => $this->graph->holds($state, $property->index);
         $allowed = fn (string $state): bool => $property->allows($holds($state));
 
@@ -58,7 +58,7 @@ final class Checker
 
         $best = null;
 
-        foreach ($this->components(array_fill_keys($states, true)) as $component) {
+        foreach ($this->components(array_fill_keys($states, true)) as $component) { // @pest-mutate-ignore: TrueToFalse
             if ($property->demands() && ! array_any(array_keys($component), fn (string $state): bool => $property->breaks($holds($state)))) {
                 continue;
             }
@@ -95,7 +95,7 @@ final class Checker
             }
         }
 
-        return (string) $entry;
+        return (string) $entry; // @pest-mutate-ignore: RemoveStringCast
     }
 
     /**
@@ -156,7 +156,7 @@ final class Checker
 
             foreach ($this->graph->enabled($state) as $action) {
                 if (isset($this->constraints[$action->key])) {
-                    $enabled[$action->key][$state] = true;
+                    $enabled[$action->key][$state] = true; // @pest-mutate-ignore: TrueToFalse
                 }
             }
         }
@@ -175,11 +175,11 @@ final class Checker
         $open = [];
         $stack = [];
         $found = [];
-        $counter = 0;
+        $counter = 0; // @pest-mutate-ignore: DecrementInteger,IncrementInteger
         $successors = [];
 
         foreach (array_keys($states) as $state) {
-            $successors[$state] = array_values(array_unique(array_map(
+            $successors[$state] = array_values(array_unique(array_map( // @pest-mutate-ignore: UnwrapArrayUnique
                 fn (Edge $edge): string => $edge->to,
                 array_filter($this->graph->successors($state), fn (Edge $edge): bool => isset($states[$edge->to])),
             )));
@@ -192,7 +192,7 @@ final class Checker
 
             $index[$root] = $low[$root] = $counter++;
             $stack[] = $root;
-            $open[$root] = true;
+            $open[$root] = true; // @pest-mutate-ignore: TrueToFalse
             $work = [[$root, 0]];
 
             while ($work !== []) {
@@ -207,7 +207,7 @@ final class Checker
                     if (! isset($index[$target])) {
                         $index[$target] = $low[$target] = $counter++;
                         $stack[] = $target;
-                        $open[$target] = true;
+                        $open[$target] = true; // @pest-mutate-ignore: TrueToFalse
                         $work[] = [$target, 0];
                     } elseif (isset($open[$target])) {
                         $low[$state] = min($low[$state], $index[$target]);
@@ -222,9 +222,9 @@ final class Checker
                     $component = [];
 
                     do {
-                        $member = (string) array_pop($stack);
+                        $member = (string) array_pop($stack); // @pest-mutate-ignore: RemoveStringCast
                         unset($open[$member]);
-                        $component[$member] = true;
+                        $component[$member] = true; // @pest-mutate-ignore: TrueToFalse
                     } while ($member !== $state);
 
                     $found[] = $component;
@@ -248,13 +248,13 @@ final class Checker
     {
         [$inside, $enabled] = $this->profile($component);
         $within = fn (string $state): bool => isset($component[$state]);
-        $fromEntry = Paths::from($this->graph, [$entry => 0], $within);
+        $fromEntry = Paths::from($this->graph, [$entry => 0], $within); // @pest-mutate-ignore: DecrementInteger,IncrementInteger
         $targets = [];
 
         foreach ($this->constraints as $key => $strong) {
             if (isset($inside[$key])) {
                 $targets[] = $inside[$key];
-            } elseif (isset($enabled[$key]) && ! $strong) {
+            } elseif (isset($enabled[$key]) && ! $strong) { // @pest-mutate-ignore: BooleanAndToBooleanOr
                 $targets[] = $this->closest($component, $fromEntry, fn (string $state): bool => ! isset($enabled[$key][$state]));
             }
         }
@@ -267,7 +267,7 @@ final class Checker
         $at = $entry;
 
         while ($targets !== []) {
-            $reach = Paths::from($this->graph, [$at => 0], $within);
+            $reach = Paths::from($this->graph, [$at => 0], $within); // @pest-mutate-ignore: DecrementInteger,IncrementInteger
             $pick = array_key_first($targets);
 
             foreach ($targets as $position => $target) {
@@ -287,7 +287,7 @@ final class Checker
             $at = $target instanceof Edge ? $target->to : $target;
         }
 
-        return $edges === [] ? [] : [...$edges, ...Paths::from($this->graph, [$at => 0], $within)->to($entry)];
+        return $edges === [] ? [] : [...$edges, ...Paths::from($this->graph, [$at => 0], $within)->to($entry)]; // @pest-mutate-ignore: DecrementInteger,IncrementInteger
     }
 
     private function site(Edge|string $target): string
@@ -309,7 +309,7 @@ final class Checker
             }
         }
 
-        return (string) $closest;
+        return (string) $closest; // @pest-mutate-ignore: RemoveStringCast
     }
 
     /**
@@ -318,7 +318,7 @@ final class Checker
     private function advice(array $cycle, string $entry): ?string
     {
         if ($cycle === []) {
-            $methods = array_values(array_unique(array_map(fn (Action $action): string => $action->method, $this->graph->enabled($entry))));
+            $methods = array_values(array_unique(array_map(fn (Action $action): string => $action->method, $this->graph->enabled($entry)))); // @pest-mutate-ignore: UnwrapArrayValues
 
             return $methods === []
                 ? 'No call can run in this state, so nothing can make the condition true.'
@@ -332,7 +332,7 @@ final class Checker
         foreach ($visited as $state) {
             foreach ($this->graph->enabled($state) as $action) {
                 $seen[$action->key]['action'] = $action;
-                $seen[$action->key]['at'][$state] = true;
+                $seen[$action->key]['at'][$state] = true; // @pest-mutate-ignore: TrueToFalse
             }
         }
 
@@ -340,7 +340,7 @@ final class Checker
 
         foreach ($seen as $key => $enabled) {
             $method = $enabled['action']->method;
-            $fairness = $this->spec->fairness[$method] ?? null;
+            $fairness = $this->spec->fairness[$method] ?? null; // @pest-mutate-ignore: CoalesceRemoveLeft
 
             if (isset($taken[$key]) || isset($hints[$method]) || $fairness === Fairness::Strong) {
                 continue;

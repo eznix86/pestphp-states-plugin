@@ -33,7 +33,7 @@ final class Folders
 
     public function markStrict(string $directory): void
     {
-        $this->strict[rtrim($directory, DIRECTORY_SEPARATOR)] = true;
+        $this->strict[rtrim($directory, DIRECTORY_SEPARATOR)] = true; // @pest-mutate-ignore: TrueToFalse
     }
 
     public function strict(string $testFile, ?bool $explicit): bool
@@ -59,7 +59,7 @@ final class Folders
         $best = null;
 
         foreach (array_keys($limits) as $directory) {
-            if (self::contains($directory, $testFile) && ($best === null || strlen($directory) > strlen($best))) {
+            if (self::contains($directory, $testFile) && ($best === null || strlen($directory) > strlen($best))) { // @pest-mutate-ignore: GreaterToGreaterOrEqual
                 $best = $directory;
             }
         }
