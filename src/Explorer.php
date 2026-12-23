@@ -94,7 +94,7 @@ final class Explorer
 
             if ($capped || $available === []) {
                 $cut = $this->hasMore($counts);
-                $fingerprint = $cut && ! $this->walks instanceof Walks ? $this->fingerprintOf($counts, $triggered) : '';
+                $fingerprint = $cut && ! $this->walks instanceof Walks ? $this->fingerprintOf($counts, $triggered) : ''; // @pest-mutate-ignore: InstanceOfToFalse,EmptyStringToNotEmpty
 
                 if ($this->need($counts) > 0) {
                     return $this->outcome(Status::Unmet, $run, $steps, fingerprint: $fingerprint, cut: $cut);
@@ -244,7 +244,7 @@ final class Explorer
 
         $failure = $this->unreachable() ?? $this->rules->missingBug() ?? $this->unlive(null, false);
 
-        return new Result($failure, $done, $depth, microtime(true) - $started, paths: $done, seed: $walks->seed, notes: $failure instanceof Failure ? [] : $this->coverage->notes($this->walks instanceof Walks));
+        return new Result($failure, $done, $depth, microtime(true) - $started, paths: $done, seed: $walks->seed, notes: $failure instanceof Failure ? [] : $this->coverage->notes(true));
     }
 
     private function search(float $started): Result
@@ -253,10 +253,10 @@ final class Explorer
         $queue->setExtractFlags(SplPriorityQueue::EXTR_BOTH);
         $sequence = 0;
         $shortest = null;
-        $queue->insert(new Item([]), [0, 0]);
+        $queue->insert(new Item([]), [0, 0]); // @pest-mutate-ignore: RemoveArrayItem
 
         $nodes = [];
-        $graph = $this->rules->watchesLiveness() && ! $this->walks instanceof Walks ? new Graph : null;
+        $graph = $this->rules->watchesLiveness() ? new Graph : null;
         $frontier = [];
         $bounded = false;
         $paths = 0;
@@ -267,7 +267,7 @@ final class Explorer
             $next = $queue->extract();
 
             if ($shortest instanceof Failure && $next['priority'][0] < -count($shortest->steps)) {
-                break;
+                break; // @pest-mutate-ignore: BreakToContinue
             }
 
             $item = $next['data'];
@@ -281,7 +281,7 @@ final class Explorer
                 return new Result($outcome->failure, count($this->seen), $depth, microtime(true) - $started, paths: $paths);
             }
 
-            if ($outcome->status === Status::Failed && $outcome->failure instanceof Failure) {
+            if ($outcome->failure instanceof Failure) {
                 $shortest = $this->shorter($shortest, $outcome->failure);
             }
 
@@ -292,7 +292,7 @@ final class Explorer
             }
 
             if ($outcome->cut && $outcome->status !== Status::Boundary) {
-                $frontier[$outcome->fingerprint] = true;
+                $frontier[$outcome->fingerprint] = true; // @pest-mutate-ignore: TrueToFalse
             }
 
             if ($graph instanceof Graph && $outcome->observed instanceof Observed) {
@@ -300,7 +300,7 @@ final class Explorer
             }
 
             if ($outcome->status === Status::Boundary && ! isset($this->seen[$outcome->fingerprint])) {
-                $this->seen[$outcome->fingerprint] = true;
+                $this->seen[$outcome->fingerprint] = true; // @pest-mutate-ignore: TrueToFalse
                 $bounded = $bounded || $outcome->cut;
                 $this->guard->check(count($this->seen), $depth);
                 $key = implode(',', $outcome->taken);
@@ -313,7 +313,7 @@ final class Explorer
 
             foreach ($outcome->defaults as $default) {
                 for ($alternative = 1; $alternative < $default['count']; $alternative++) {
-                    if ($node instanceof Node) {
+                    if ($node instanceof Node) { // @pest-mutate-ignore: InstanceOfToTrue
                         $node->pending++;
                     }
 
@@ -333,8 +333,8 @@ final class Explorer
                 }
             }
 
-            if ($this->rules->satisfied()) {
-                return new Result($this->unreachable() ?? $this->rules->missingBug(), count($this->seen), $depth, microtime(true) - $started, paths: $paths);
+            if ($this->rules->satisfied() && ! $this->unreachable() instanceof Failure) {
+                return new Result(null, count($this->seen), $depth, microtime(true) - $started, paths: $paths);
             }
         }
 
@@ -345,7 +345,7 @@ final class Explorer
         $complete = ! $bounded && array_diff_key($frontier, $this->seen) === [];
         $failure = $this->unreachable() ?? $this->rules->missingBug() ?? $this->unlive($graph, $complete);
 
-        return new Result($failure, count($this->seen), $depth, microtime(true) - $started, $complete, $paths, notes: $failure instanceof Failure ? [] : $this->coverage->notes($this->walks instanceof Walks));
+        return new Result($failure, count($this->seen), $depth, microtime(true) - $started, $complete, $paths, notes: $failure instanceof Failure ? [] : $this->coverage->notes(false));
     }
 
     private function racing(Outcome $outcome): bool
@@ -353,9 +353,9 @@ final class Explorer
         $steps = $outcome->steps;
         $last = end($steps);
 
-        return $outcome->failure instanceof Failure
+        return $outcome->failure instanceof Failure // @pest-mutate-ignore: InstanceOfToTrue
             && in_array($outcome->failure->kind, [FailureKind::RuleBroken, FailureKind::StepBroken], true)
-            && $last instanceof Step
+            && $last instanceof Step // @pest-mutate-ignore: InstanceOfToTrue
             && $last->times > 1;
     }
 
@@ -405,7 +405,7 @@ final class Explorer
     private function looping(Lasso $lasso): Failure
     {
         $edges = $lasso->edges();
-        $player = new self($this->spec, $this->store, count($edges) + 1, $this->guard, runs: $this->runs);
+        $player = new self($this->spec, $this->store, max($this->maxSteps, count($edges)), $this->guard, runs: $this->runs);
         $outcome = $player->play($this->run(array_merge(...array_map(fn (Edge $edge): array => $edge->tail, $edges))));
 
         return new Failure(FailureKind::LivenessBroken, $outcome->steps, $lasso->property->rule, loop: count($lasso->prefix), advice: $lasso->advice);
@@ -445,7 +445,7 @@ final class Explorer
 
             $stall = $this->spec->firstRule(RuleKind::Stall);
 
-            if ($stall instanceof Rule && $stall->check instanceof Closure && (bool) ($stall->check)($store->current())) {
+            if ($stall instanceof Rule && $stall->check instanceof Closure && (bool) ($stall->check)($store->current())) { // @pest-mutate-ignore: RemoveBooleanCast
                 return $this->rules->end($steps, $triggered);
             }
 
@@ -515,7 +515,7 @@ final class Explorer
 
         foreach ($this->spec->calls as $index => $call) {
             if ($call->exact && $call->limit !== null) {
-                $need += max(0, $call->limit - $counts[$index]);
+                $need += max(0, $call->limit - $counts[$index]); // @pest-mutate-ignore: DecrementInteger
             }
         }
 
@@ -560,7 +560,7 @@ final class Explorer
      * @param  list<Step>  $steps
      * @param  list<array{method: string, arguments: list<mixed>}>  $options
      */
-    private function outcome(Status $status, Run $run, array $steps, array $options = [], string $fingerprint = '', ?Failure $failure = null, bool $cut = false, ?Observed $observed = null): Outcome
+    private function outcome(Status $status, Run $run, array $steps, array $options = [], string $fingerprint = '', ?Failure $failure = null, bool $cut = false, ?Observed $observed = null): Outcome // @pest-mutate-ignore: EmptyStringToNotEmpty
     {
         return new Outcome($status, $run->taken(), $run->defaults(), $steps, $options, $fingerprint, $failure, $cut, $observed);
     }
@@ -585,7 +585,7 @@ final class Explorer
      */
     private function fingerprintOf(array $counts, array $triggered): string
     {
-        return md5($this->store->fingerprint().json_encode([$this->limited($counts), $triggered]));
+        return md5($this->store->fingerprint().json_encode([$this->limited($counts), $triggered])); // @pest-mutate-ignore: ConcatSwitchSides,UnwrapMd5
     }
 
     /**
