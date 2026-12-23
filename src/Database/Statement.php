@@ -77,6 +77,12 @@ final readonly class Statement
         return preg_match('/^\s*(?:create|alter|drop|truncate|rename)\b/i', $this->sql) === 1;
     }
 
+    public function writesUntracked(): bool
+    {
+        return $this->type === QueryType::Other
+            && preg_match('/^\s*(?:with\b.*?\b(?:insert\s+into|update\b.*?\bset|delete\s+from|merge\s+into)\b|merge\b|truncate\b|call\b)/is', $this->sql) === 1;
+    }
+
     public function locking(): bool
     {
         return $this->type === QueryType::Select && $this->exclusiveLock !== null;

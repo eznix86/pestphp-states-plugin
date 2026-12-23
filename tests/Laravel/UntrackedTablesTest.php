@@ -22,3 +22,23 @@ it('lets a single request write to a table it cannot track', function () {
         ->mayCrash()
         ->toNever(fn () => false);
 });
+
+it('refuses a write it cannot place in a table, such as one inside a common table expression', function () {
+    $message = explorationFailure(fn () => expect(Journal::class)
+        ->canReceive('rewrite')->concurrently(2)->once()
+        ->toNever(fn () => false));
+
+    expect($message)->toContain('writes in a way the simulator cannot track')->toContain('with bumped as')->toContain('onConnection()');
+});
+
+it('lets a single request write in a way the simulator cannot track', function () {
+    expect(Journal::class)
+        ->canReceive('rewrite')->once()
+        ->toNever(fn () => false);
+});
+
+it('lets the requests read through a common table expression', function () {
+    expect(Journal::class)
+        ->canReceive('peek')->concurrently(2)->once()
+        ->toNever(fn () => false);
+});

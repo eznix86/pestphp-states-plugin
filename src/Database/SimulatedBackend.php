@@ -88,6 +88,7 @@ final class SimulatedBackend implements Simulation
         }
 
         if (! $statement->type->writes()) {
+            $this->refuseUntracked($statement);
             $run();
 
             return;
@@ -145,7 +146,7 @@ final class SimulatedBackend implements Simulation
         $hidden = $this->hidden;
         $this->hidden = [];
 
-        foreach (array_reverse($hidden) as $delta) {
+        foreach ($hidden as $delta) {
             $this->rows->reapply($delta);
         }
     }
@@ -219,6 +220,13 @@ final class SimulatedBackend implements Simulation
         }, $this->connection, Connection::class)();
 
         $this->pdo?->exec('RELEASE SAVEPOINT '.self::SAVEPOINT);
+    }
+
+    private function refuseUntracked(Statement $statement): void
+    {
+        if ($this->requests > 1 && $statement->writesUntracked()) {
+            throw new LogicException(sprintf('The statement [%s] writes in a way the simulator cannot track, so it cannot hide a write that is not committed from the other requests. Use onConnection() to run this exploration on a real database.', mb_strimwidth($statement->sql, 0, 80, '...')));
+        }
     }
 
     private function rerun(Statement $statement): void

@@ -17,4 +17,14 @@ final class Journal
     {
         DB::table('attachments')->insert(['content' => 'x']);
     }
+
+    public function rewrite(): void
+    {
+        DB::statement('with bumped as (select 1 as n) update products set stock = stock + 1 where id = 1');
+    }
+
+    public function peek(): void
+    {
+        DB::select('with seen as (select 1 as n) select n from seen');
+    }
 }

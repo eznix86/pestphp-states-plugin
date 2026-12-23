@@ -59,3 +59,23 @@ it('reads the table whatever the quoting or schema prefix', function (string $sq
     'mysql schema' => ['insert into `app`.`products` (`stock`) values (?)', 'app.products'],
     'postgres insert' => ['insert into "purchases" ("product_id") values (?) returning "id"', 'purchases'],
 ]);
+
+it('spots a statement that writes without being an insert, an update or a delete', function (string $sql, bool $untracked) {
+    expect(Statement::parse($sql, [])->writesUntracked())->toBe($untracked);
+})->with([
+    'cte update' => ['with bumped as (select 1) update products set stock = stock + 1 where id = 1', true],
+    'cte update with a schema' => ['WITH b AS (select 1) UPDATE public.products SET stock = 1', true],
+    'cte insert' => ['with src as (select 1 as n) insert into products (stock) select n from src', true],
+    'cte delete' => ["with gone as (select 1)\ndelete from products where id in (select * from gone)", true],
+    'cte merge' => ['with src as (select 1) merge into products using src on true when matched then delete', true],
+    'merge' => ['merge into products using src on true when matched then delete', true],
+    'truncate' => ['truncate table products', true],
+    'call' => ['call restock(1)', true],
+    'cte select' => ['with seen as (select 1 as n) select n from seen', false],
+    'cte select that locks' => ['with seen as (select id from products) select * from seen for update', false],
+    'plain select' => ['select * from products', false],
+    'plain update' => ['update products set stock = 1', false],
+    'plain insert' => ['insert into products (stock) values (1)', false],
+    'ddl' => ['create table extra (id integer)', false],
+    'a name that only starts like a call' => ['callbacks_refresh()', false],
+]);
