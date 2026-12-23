@@ -9,11 +9,6 @@ use Eznix86\PestStates\Tests\Fixtures\Laravel\Product;
 use Eznix86\PestStates\Tests\Fixtures\Laravel\Purchase;
 use Illuminate\Support\Facades\DB;
 
-function onRealDatabase(): void
-{
-    DB::connection()->getDriverName() === 'sqlite' && test()->markTestSkipped('SQLite has one connection and no row locks: onConnection() needs MySQL or PostgreSQL.');
-}
-
 function snapshotIsolation(): bool
 {
     $connection = DB::connection();
@@ -75,7 +70,7 @@ it('lets the second request wait for the row the first one locked, and lets it t
         ->mayThrow(OutOfStock::class)
         ->watching(Purchase::class)
         ->onConnection('testing')
-        ->toNever(fn (Product $product) => $product->purchases()->count() > 0));
+        ->toEndUp(fn (Product $product) => $product->purchases()->count() === 0));
 
     expect(queryTrace($message))->toBe(<<<'TRACE'
         #1  begin
@@ -97,10 +92,10 @@ it('does not show a request the insert another one has not committed, and shows 
         ->canReceive('peek')->concurrently(2)->once()
         ->watching(Purchase::class)
         ->onConnection('testing')
-        ->toNever(function (Product $product) use (&$counts) {
+        ->toEndUp(function (Product $product) use (&$counts) {
             $counts[implode(',', Product::$seen)] = true;
 
-            return false;
+            return true;
         });
 
     ksort($counts);

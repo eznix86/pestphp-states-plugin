@@ -107,5 +107,5 @@ it('shows the source line of the call that broke the rule on a model subject', f
         ->mayThrow(NotAllowed::class)
         ->onEveryStep(paidStaysPaid()));
 
-    expect($message)->toMatch('#tests/Fixtures/Laravel/Order\.php:156\s+tamper\(\)#');
+    expect($message)->toMatch('#tests/Fixtures/Laravel/Order\.php:160\s+tamper\(\)#');
 });

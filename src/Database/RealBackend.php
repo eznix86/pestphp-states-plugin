@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Eznix86\PestStates\Database;
 
+use Closure;
 use Illuminate\Database\Connection;
 
 final class RealBackend implements Backend
@@ -48,9 +49,20 @@ final class RealBackend implements Backend
         }
     }
 
+    public function level(int $id): int
+    {
+        return $this->requests[$id]->transactionLevel();
+    }
+
     public function probes(): bool
     {
         return true;
+    }
+
+    public function committed(Closure $look): void
+    {
+        $this->real->use($this->real->main());
+        $look();
     }
 
     public function finish(): void

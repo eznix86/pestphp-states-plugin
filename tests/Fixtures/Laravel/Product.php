@@ -101,6 +101,33 @@ final class Product extends Model
         DB::transaction(fn () => self::query()->whereKey(1 + (self::$turn++ % 2))->increment('stock'));
     }
 
+    public function holdThenRollBack(): void
+    {
+        $holds = self::$turn++ % 2 === 0;
+
+        DB::transaction(function () use ($holds): void {
+            if (! $holds) {
+                Purchase::query()->create(['product_id' => $this->id]);
+
+                return;
+            }
+
+            self::query()->whereKey($this->id)->update(['stock' => 99]);
+            self::query()->count();
+
+            throw new OutOfStock;
+        });
+    }
+
+    public function logOrder(): void
+    {
+        $first = self::$turn++ % 2 === 0;
+
+        foreach ($first ? [1, 1, 1] : [2, 2] as $digit) {
+            self::query()->whereKey($this->id)->update(['stock' => DB::raw('stock * 2 + '.$digit)]);
+        }
+    }
+
     public function stamp(): void
     {
         $row = 1 + (self::$turn++ % 2);

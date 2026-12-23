@@ -58,7 +58,7 @@ it('keeps a request away from a row another request locked until that request co
         ->canReceive('safePurchase')->concurrently(2)->once()
         ->mayThrow(OutOfStock::class)
         ->watching(Purchase::class)
-        ->toNever(fn (Product $product) => $product->purchases()->count() > 0));
+        ->toEndUp(fn (Product $product) => $product->purchases()->count() === 0));
 
     expect(queryTrace($message))->toBe(<<<'TRACE'
         #1  begin

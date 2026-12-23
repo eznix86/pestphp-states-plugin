@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Eznix86\PestStates\Store;
 
+use Closure;
 use Eznix86\PestStates\Result\Step;
 use Eznix86\PestStates\Run;
 use Eznix86\PestStates\Spec\Spec;
@@ -12,7 +13,10 @@ interface Store
 {
     public function start(Spec $spec, Run $run): void;
 
-    public function call(Step $step): void;
+    /**
+     * @param  (Closure(): void)|null  $atCommit
+     */
+    public function call(Step $step, ?Closure $atCommit = null): void;
 
     public function subject(): object;
 

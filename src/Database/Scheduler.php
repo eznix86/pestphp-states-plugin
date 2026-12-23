@@ -73,10 +73,25 @@ final class Scheduler
     private readonly ?Simulation $simulation;
 
     /**
+     * @var array<int, true>
+     */
+    private array $dirty = [];
+
+    /**
+     * @var array<int, true>
+     */
+    private array $implicit = [];
+
+    private bool $visible = false;
+
+    /**
      * @var array{fiber: int, footprints: array<int, Footprint>, changed: bool}|null
      */
     private ?array $previous = null;
 
+    /**
+     * @param  (Closure(): void)|null  $atCommit
+     */
     public function __construct(
         private readonly Connection $connection,
         private readonly Run $run,
@@ -84,6 +99,7 @@ final class Scheduler
         private readonly bool $mayCrash,
         private readonly Backend $backend,
         private readonly Isolation $isolation,
+        private readonly ?Closure $atCommit = null,
     ) {
         $this->locks = new Locks;
         $this->simulation = $backend instanceof Simulation ? $backend : null;
@@ -202,7 +218,9 @@ final class Scheduler
         $this->ids[spl_object_id($fiber)] = $id;
         $this->backend->enter($id);
         $this->isolation->enter($id);
+        $before = $this->depth($id);
         $fiber->start();
+        $this->reconcile($id, $before);
         $this->settle($id);
     }
 
@@ -226,10 +244,28 @@ final class Scheduler
 
             if ($event < 0) {
                 $this->crash(-$event);
-            } elseif ($this->resume($event) && in_array($event, $covered, true) && self::quiet($preceding) && self::quiet($this->previous)) {
+
+                continue;
+            }
+
+            $resumed = $this->resume($event);
+            $this->publish();
+
+            if ($resumed && in_array($event, $covered, true) && self::quiet($preceding) && self::quiet($this->previous)) {
                 throw new Pruned('Another order of the same queries covers this one.');
             }
         }
+    }
+
+    private function publish(): void
+    {
+        if (! $this->visible) {
+            return;
+        }
+
+        $this->visible = false;
+        $this->isolation->leave();
+        $this->backend->committed($this->atCommit ?? throw new LogicException('A commit was seen without a rule to check.'));
     }
 
     /**
@@ -340,6 +376,14 @@ final class Scheduler
             $this->locks->forget($id, $lock);
         }
 
+        $transactional = ($this->marks[$id] ?? []) !== [] && ! isset($this->implicit[$id]);
+        $wasDirty = isset($this->dirty[$id]);
+        $writes = $this->atCommit instanceof Closure && $statement->type->mutates();
+
+        if ($writes && $transactional) {
+            $this->dirty[$id] = true;
+        }
+
         $logged = count($this->step->queries);
         $this->step->queries[] = new Query($id, $statement->type, $this->display($statement), $statement->table, $statement->locking());
         $this->backend->enter($id);
@@ -347,6 +391,7 @@ final class Scheduler
         $resume = fn () => $this->fibers[$id]->resume();
         $watching = $this->previous !== null;
         $before = $watching ? $this->isolation->shared() : '';
+        $depth = $this->depth($id);
 
         if ($this->simulation instanceof Simulation) {
             $this->simulation->execute($id, $statement, ($this->marks[$id] ?? []) !== [], $resume);
@@ -359,6 +404,10 @@ final class Scheduler
             $this->waiting[$id] = true;
             $this->step->queries = array_slice($this->step->queries, 0, $logged);
 
+            if (! $wasDirty) {
+                unset($this->dirty[$id]);
+            }
+
             if ($holding) {
                 $this->locks->forget($id, $lock);
             }
@@ -370,9 +419,63 @@ final class Scheduler
             $this->previous['changed'] = $this->isolation->shared() !== $before;
         }
 
+        $this->reconcile($id, $depth);
+        $this->commitImplicitly($id, $statement);
+        $this->visible = $this->visible || ($writes && ! $transactional);
+
         $this->settle($id);
 
         return true;
+    }
+
+    /**
+     * @return array{int, int}
+     */
+    private function depth(int $id): array
+    {
+        return [$this->backend->level($id), count($this->marks[$id] ?? [])];
+    }
+
+    /**
+     * @param  array{int, int}  $before
+     */
+    private function reconcile(int $id, array $before): void
+    {
+        [$level, $length] = $before;
+        $expected = max(0, $length + $this->backend->level($id) - $level);
+
+        if (count($this->marks[$id] ?? []) <= $expected) {
+            return;
+        }
+
+        $this->marks[$id] = array_slice($this->marks[$id], 0, $expected);
+
+        if ($expected > 0) {
+            return;
+        }
+
+        if (isset($this->dirty[$id])) {
+            $this->simulation?->commit($id);
+            $this->visible = $this->visible || $this->atCommit instanceof Closure;
+            $this->step->queries[] = new Query($id, QueryType::Commit);
+        }
+
+        unset($this->dirty[$id], $this->implicit[$id]);
+        $this->release($id);
+    }
+
+    private function commitImplicitly(int $id, Statement $statement): void
+    {
+        if (! $this->atCommit instanceof Closure || ! $statement->commitsImplicitly() || ! in_array($this->connection->getDriverName(), ['mysql', 'mariadb'], true)) {
+            return;
+        }
+
+        $this->visible = true;
+        unset($this->dirty[$id]);
+
+        if (($this->marks[$id] ?? []) !== []) {
+            $this->implicit[$id] = true;
+        }
     }
 
     private function crash(int $id): void
@@ -380,6 +483,7 @@ final class Scheduler
         $statement = $this->pending[$id];
         unset($this->pending[$id]);
 
+        unset($this->dirty[$id], $this->implicit[$id]);
         $this->step->crashed = true;
         $this->step->queries[] = new Query($id, QueryType::Crash, $this->display($statement), $statement->table);
 
@@ -407,6 +511,7 @@ final class Scheduler
         }
 
         $this->marks[$id] = [];
+        unset($this->dirty[$id], $this->implicit[$id]);
         $this->release($id);
     }
 
@@ -431,27 +536,34 @@ final class Scheduler
             return;
         }
 
-        $outermost = ($this->marks[$id] ?? []) === [];
+        $closed = ($this->marks[$id] ?? []) === [];
 
         if ($kind === 'begin') {
             $this->marks[$id][] = $this->simulation?->mark() ?? 0;
-            if ($outermost) {
+            if ($closed) {
                 $this->step->queries[] = new Query($id, QueryType::Begin);
             }
 
             return;
         }
 
+        if ($closed) {
+            return;
+        }
+
         $mark = array_pop($this->marks[$id]);
 
-        if ($kind === 'rollback' && $mark !== null) {
+        if ($kind === 'rollback') {
             $this->simulation?->undo($id, $mark);
         }
 
         if ($this->marks[$id] === []) {
             if ($kind === 'commit') {
                 $this->simulation?->commit($id);
+                $this->visible = $this->visible || isset($this->dirty[$id]);
             }
+
+            unset($this->dirty[$id], $this->implicit[$id]);
 
             $this->release($id);
             $this->step->queries[] = new Query($id, $kind === 'commit' ? QueryType::Commit : QueryType::Rollback);

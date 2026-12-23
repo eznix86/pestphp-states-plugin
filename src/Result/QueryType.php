@@ -30,6 +30,11 @@ enum QueryType: string
         };
     }
 
+    public function mutates(): bool
+    {
+        return ! in_array($this, [self::Select, self::Begin, self::Commit, self::Rollback, self::Crash, self::Blocked], true);
+    }
+
     public function writes(): bool
     {
         return in_array($this, [self::Insert, self::Update, self::Delete], true);

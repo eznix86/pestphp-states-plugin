@@ -72,6 +72,11 @@ final readonly class Statement
         return preg_match('/^\(?\s*(?:[`"\[]?\w+[`"\]]?\.)*[`"\[]?'.preg_quote($column, '/').'[`"\]]?\s*=\s*\?\s*\)?$/i', trim($where)) === 1;
     }
 
+    public function commitsImplicitly(): bool
+    {
+        return preg_match('/^\s*(?:create|alter|drop|truncate|rename)\b/i', $this->sql) === 1;
+    }
+
     public function locking(): bool
     {
         return $this->type === QueryType::Select && $this->exclusiveLock !== null;

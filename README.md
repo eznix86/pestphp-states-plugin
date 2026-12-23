@@ -313,6 +313,8 @@ Lock the row with ->lockForUpdate() inside DB::transaction().
 
 A request sees its own writes and the rows other requests committed. It does not see rows another request wrote and has not committed (read committed). Queries of different requests that touch different tables or different rows by id are tried in one order only, so races stay cheap.
 
+`toNever` and `onEveryStep` also run on the committed rows after each commit in the race, and after each write made outside a transaction, so a state that other requests could see for a moment fails the rule even if a later commit repairs it. `toEndUp` and the liveness rules look at the end of the race only.
+
 As in production, each request gets its own copy of the subject and its own container singletons. Only the database and the fakes are shared. Static properties are shared too: a request that changes one is tried in every order against the others. Every path starts from the statics of your classes as they were before the exploration, and they are put back when it ends.
 
 When several requests run at once, the simulator needs a primary key on every table they write to, and no binary column. Otherwise it stops and names the table: use `onConnection()` for such a table.

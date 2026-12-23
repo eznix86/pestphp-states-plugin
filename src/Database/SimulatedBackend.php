@@ -37,6 +37,8 @@ final class SimulatedBackend implements Simulation
 
     private int $sequence = 0;
 
+    private bool $viewing = false;
+
     private int $level = 0;
 
     private int $requests = 1;
@@ -136,11 +138,28 @@ final class SimulatedBackend implements Simulation
 
     public function executed(): void
     {
+        if ($this->viewing) {
+            return;
+        }
+
         $hidden = $this->hidden;
         $this->hidden = [];
 
         foreach (array_reverse($hidden) as $delta) {
             $this->rows->reapply($delta);
+        }
+    }
+
+    public function committed(Closure $look): void
+    {
+        $this->hide(fn (array $write): bool => ! $write['committed']);
+        $this->viewing = true;
+
+        try {
+            $look();
+        } finally {
+            $this->viewing = false;
+            $this->executed();
         }
     }
 
@@ -173,6 +192,11 @@ final class SimulatedBackend implements Simulation
         if ($mark !== null) {
             $this->undo($id, $mark);
         }
+    }
+
+    public function level(int $id): int
+    {
+        return $this->connection->transactionLevel();
     }
 
     public function probes(): bool
@@ -221,21 +245,26 @@ final class SimulatedBackend implements Simulation
      */
     private function look(int $id, Closure $run): void
     {
-        $others = array_filter(
-            $this->writes,
-            fn (array $write): bool => $write['fiber'] !== $id && ! $write['committed'] && isset($this->deltas[$write['seq']]),
-        );
-
-        $this->hidden = array_values(array_map(fn (array $write): Delta => $this->deltas[$write['seq']], $others));
-
-        foreach (array_reverse($this->hidden) as $delta) {
-            $this->rows->revert($delta);
-        }
+        $this->hide(fn (array $write): bool => $write['fiber'] !== $id && ! $write['committed']);
 
         try {
             $run();
         } finally {
             $this->executed();
+        }
+    }
+
+    /**
+     * @param  Closure(array{seq: int, fiber: int, statement: Statement, committed: bool}): bool  $hides
+     */
+    private function hide(Closure $hides): void
+    {
+        $hidden = array_filter($this->writes, fn (array $write): bool => $hides($write) && isset($this->deltas[$write['seq']]));
+
+        $this->hidden = array_values(array_map(fn (array $write): Delta => $this->deltas[$write['seq']], $hidden));
+
+        foreach (array_reverse($this->hidden) as $delta) {
+            $this->rows->revert($delta);
         }
     }
 

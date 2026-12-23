@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Eznix86\PestStates;
 
 use Closure;
+use Eznix86\PestStates\Database\Broken;
 use Eznix86\PestStates\Database\Deadlock;
 use Eznix86\PestStates\Database\Pruned;
 use Eznix86\PestStates\Liveness\Action;
@@ -136,9 +137,10 @@ final class Explorer
             $before = $this->rules->needsBefore() ? $this->store->copy() : null;
             $fingerprint = $this->spec->mayThrow === [] ? null : $this->store->fingerprint();
             $moved = false;
+            $atCommit = $step->times > 1 && $this->rules->watchesCommits() ? $this->atCommit($run, $steps, $step, $previous, $before) : null;
 
             try {
-                $this->store->call($step);
+                $this->store->call($step, $atCommit);
             } catch (Throwable $e) {
                 $step->fakeCalls = $run->fakeCalls();
                 $moved = $fingerprint !== null && $this->isRefusal($e) && $fingerprint !== $this->store->fingerprint();
@@ -167,7 +169,34 @@ final class Explorer
 
     private function isRefusal(Throwable $e): bool
     {
-        return ! $e instanceof Deadlock && ! $e instanceof Pruned && $this->spec->isRefusal($e);
+        return ! $e instanceof Deadlock && ! $e instanceof Pruned && ! $e instanceof Broken && $this->spec->isRefusal($e);
+    }
+
+    /**
+     * @param  list<Step>  $steps
+     * @param  array<string, string>  $previous
+     * @return Closure(): void
+     */
+    private function atCommit(Run $run, array $steps, Step $step, array $previous, ?object $before): Closure
+    {
+        $last = $previous;
+
+        return function () use ($run, $steps, $step, $previous, &$before, &$last): void {
+            $step->fakeCalls = $run->fakeCalls();
+            $failure = $this->rules->never($steps, $before);
+            $failure ??= $this->rules->step($steps, $step, $before);
+
+            if ($failure instanceof Failure) {
+                $this->describe($step, $failure->kind === FailureKind::StepBroken ? $last : $previous);
+
+                throw new Broken($failure);
+            }
+
+            if ($this->rules->needsBefore()) {
+                $before = $this->store->copy();
+                $last = $this->store->snapshot();
+            }
+        };
     }
 
     /**
@@ -221,7 +250,9 @@ final class Explorer
     private function search(float $started): Result
     {
         $queue = new SplPriorityQueue;
+        $queue->setExtractFlags(SplPriorityQueue::EXTR_BOTH);
         $sequence = 0;
+        $shortest = null;
         $queue->insert(new Item([]), [0, 0]);
 
         $nodes = [];
@@ -232,16 +263,26 @@ final class Explorer
         $depth = 0;
 
         while (! $queue->isEmpty()) {
-            /** @var Item $item */
-            $item = $queue->extract();
+            /** @var array{data: Item, priority: array{int, int}} $next */
+            $next = $queue->extract();
+
+            if ($shortest instanceof Failure && $next['priority'][0] < -count($shortest->steps)) {
+                break;
+            }
+
+            $item = $next['data'];
             $run = $this->run($item->prefix);
             $outcome = $this->play($run);
             $this->coverage->absorb($run);
             $paths += $outcome->status === Status::Pruned ? 0 : 1;
             $node = $item->node === null ? null : $nodes[$item->node];
 
-            if ($outcome->status === Status::Failed) {
+            if ($outcome->status === Status::Failed && ! $this->racing($outcome)) {
                 return new Result($outcome->failure, count($this->seen), $depth, microtime(true) - $started, paths: $paths);
+            }
+
+            if ($outcome->status === Status::Failed && $outcome->failure instanceof Failure) {
+                $shortest = $this->shorter($shortest, $outcome->failure);
             }
 
             $depth = max($depth, count($outcome->steps));
@@ -297,10 +338,32 @@ final class Explorer
             }
         }
 
+        if ($shortest instanceof Failure) {
+            return new Result($shortest, count($this->seen), $depth, microtime(true) - $started, paths: $paths);
+        }
+
         $complete = ! $bounded && array_diff_key($frontier, $this->seen) === [];
         $failure = $this->unreachable() ?? $this->rules->missingBug() ?? $this->unlive($graph, $complete);
 
         return new Result($failure, count($this->seen), $depth, microtime(true) - $started, $complete, $paths, notes: $failure instanceof Failure ? [] : $this->coverage->notes($this->walks instanceof Walks));
+    }
+
+    private function racing(Outcome $outcome): bool
+    {
+        $steps = $outcome->steps;
+        $last = end($steps);
+
+        return $outcome->failure instanceof Failure
+            && in_array($outcome->failure->kind, [FailureKind::RuleBroken, FailureKind::StepBroken], true)
+            && $last instanceof Step
+            && $last->times > 1;
+    }
+
+    private function shorter(?Failure $known, Failure $found): Failure
+    {
+        $queries = fn (Failure $failure): int => array_sum(array_map(fn (Step $step): int => count($step->queries), $failure->steps));
+
+        return $known instanceof Failure && $queries($known) <= $queries($found) ? $known : $found;
     }
 
     private function extend(Graph $graph, Item $item, Outcome $outcome, Observed $observed): void
@@ -470,6 +533,10 @@ final class Explorer
 
         if ($e instanceof Pruned) {
             return $this->outcome(Status::Pruned, $run, $steps);
+        }
+
+        if ($e instanceof Broken) {
+            return $this->outcome(Status::Failed, $run, $steps, failure: $e->failure);
         }
 
         if ($this->spec->isRefusal($e)) {

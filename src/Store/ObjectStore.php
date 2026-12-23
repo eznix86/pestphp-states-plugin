@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Eznix86\PestStates\Store;
 
+use Closure;
 use Eznix86\PestStates\Clock;
 use Eznix86\PestStates\Result\Step;
 use Eznix86\PestStates\Run;
@@ -52,7 +53,7 @@ final class ObjectStore implements Store
         $this->subject = $this->build($spec, $binder, $autowire);
     }
 
-    public function call(Step $step): void
+    public function call(Step $step, ?Closure $atCommit = null): void
     {
         if ($step->times > 1) {
             throw new LogicException('concurrently() needs a Laravel app with a database.');

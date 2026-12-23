@@ -122,7 +122,7 @@ final class DatabaseStore implements Store
         $this->tables = Tables::of($this->connection, $this->subjects->model(), $spec->watching, $spec->ignoring, $this->identities);
     }
 
-    public function call(Step $step): void
+    public function call(Step $step, ?Closure $atCommit = null): void
     {
         $this->clock?->apply($step);
         $scope = $this->ambient->scope();
@@ -135,7 +135,7 @@ final class DatabaseStore implements Store
         }
 
         $backend = $this->real instanceof RealConnections ? new RealBackend($this->real) : new SimulatedBackend($this->connection);
-        $failures = (new Scheduler($this->connection, $this->run, $step, $this->spec->mayCrash, $backend, $scope))->run($requests);
+        $failures = (new Scheduler($this->connection, $this->run, $step, $this->spec->mayCrash, $backend, $scope, $atCommit))->run($requests);
         $this->queue->queue()?->dropDeferred();
 
         foreach ($failures as $failure) {

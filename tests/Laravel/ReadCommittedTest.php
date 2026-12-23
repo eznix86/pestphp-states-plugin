@@ -11,10 +11,10 @@ it('does not show a request the insert another one has not committed, and shows 
     expect(Product::factory()->stocked(1))
         ->canReceive('peek')->concurrently(2)->once()
         ->watching(Purchase::class)
-        ->toNever(function (Product $product) use (&$counts) {
+        ->toEndUp(function (Product $product) use (&$counts) {
             $counts[implode(',', Product::$seen)] = true;
 
-            return false;
+            return true;
         });
 
     ksort($counts);
@@ -28,10 +28,10 @@ it('shows a plain select the old value of a row another request updated and has 
     expect(Product::factory()->stocked(1))
         ->canReceive('fillOrLook')->concurrently(2)->once()
         ->watching(Purchase::class)
-        ->toNever(function (Product $product) use (&$stocks) {
+        ->toEndUp(function (Product $product) use (&$stocks) {
             $stocks[implode(',', Product::$stocks)] = true;
 
-            return false;
+            return true;
         });
 
     ksort($stocks);

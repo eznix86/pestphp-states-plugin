@@ -17,7 +17,7 @@ use Eznix86\PestStates\Store\Store;
 final class RuleChecker
 {
     /**
-     * @var array<int, Failure>
+     * @var array<int, true>
      */
     private array $bugs = [];
 
@@ -26,6 +26,11 @@ final class RuleChecker
     public function needsBefore(): bool
     {
         return array_any($this->spec->rules, fn (Rule $rule): bool => $rule->isBeforeAfter());
+    }
+
+    public function watchesCommits(): bool
+    {
+        return array_any($this->spec->rules, fn (Rule $rule): bool => in_array($rule->kind, [RuleKind::Never, RuleKind::EveryStep], true));
     }
 
     /**
@@ -50,15 +55,16 @@ final class RuleChecker
                 continue;
             }
 
-            $lastStep = end($steps);
-            $site = $lastStep === false ? false : end($lastStep->fakeCalls);
-            $failure = new Failure(FailureKind::RuleBroken, $steps, $rule, file: $site === false ? null : $site->file, line: $site === false ? null : $site->line);
+            if ($rule->negated) {
+                $this->bugs[$index] = true;
 
-            if (! $rule->negated) {
-                return $failure;
+                continue;
             }
 
-            $this->bugs[$index] = $failure;
+            $lastStep = end($steps);
+            $site = $lastStep === false ? false : end($lastStep->fakeCalls);
+
+            return new Failure(FailureKind::RuleBroken, $steps, $rule, file: $site === false ? null : $site->file, line: $site === false ? null : $site->line);
         }
 
         return null;
