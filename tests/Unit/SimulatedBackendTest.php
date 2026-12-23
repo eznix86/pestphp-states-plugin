@@ -10,6 +10,7 @@ use Eznix86\PestStates\Run;
 use Eznix86\PestStates\Tests\Fixtures\Scheduling\ScriptedBackend;
 use Eznix86\PestStates\Tests\Fixtures\Scheduling\ScriptedIsolation;
 use Illuminate\Database\Connection;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\SQLiteConnection;
 use Illuminate\Events\Dispatcher;
 
@@ -114,7 +115,7 @@ it('puts back what a read hid even when the read fails', function () {
 
     $read = fn () => $backend->execute(1, Statement::parse('select * from missing', []), false, fn () => $connection->select('select * from missing'));
 
-    expect($read)->toThrow(Throwable::class)
+    expect($read)->toThrow(QueryException::class)
         ->and(storedRows($connection))->toBe(['1:a']);
 });
 

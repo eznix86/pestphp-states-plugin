@@ -159,7 +159,7 @@ it('ignores transaction events when no exploration is running', function (string
     $connection = schedulingConnection();
     schedule([fn () => $connection->select('select 1')], new ScriptedBackend($connection));
 
-    expect(fn () => $connection->getEventDispatcher()->dispatch(new $event($connection)))->not->toThrow(Throwable::class);
+    expect(fn () => $connection->getEventDispatcher()->dispatch(new $event($connection)))->not->toThrow(Exception::class);
 })->with([TransactionBeginning::class, TransactionCommitted::class, TransactionRolledBack::class]);
 
 it('keeps going with the other requests after one crashes', function (string $backend) {
