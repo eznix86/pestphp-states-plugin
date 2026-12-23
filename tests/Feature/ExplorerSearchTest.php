@@ -25,7 +25,7 @@ use Pest\Expectation;
  * @param  list<CallSpec>  $calls
  * @param  list<Rule>  $rules
  */
-function searched(array $calls, array $rules, int $maxSteps = 3, string $subject = Plays::class): Result
+function searchedPlays(array $calls, array $rules, int $maxSteps = 3, string $subject = Plays::class): Result
 {
     $spec = new Spec($subject);
     $spec->calls = $calls;
@@ -50,13 +50,13 @@ function endsUpWrong(): Rule
 }
 
 it('reports unreachable counts instead of checking an end state that the counts forbid', function () {
-    $result = searched([calling('go', 1, true)], [endsUpWrong()], 0);
+    $result = searchedPlays([calling('go', 1, true)], [endsUpWrong()], 0);
 
     expect($result->failure?->kind)->toBe(FailureKind::CountsUnreachable);
 });
 
 it('names only the exact counts when the counts cannot be reached', function () {
-    $result = searched([calling('go', 9, true), calling('rest', 2)], [new Rule(RuleKind::Never, fn (Plays $plays): bool => false)]);
+    $result = searchedPlays([calling('go', 9, true), calling('rest', 2)], [new Rule(RuleKind::Never, fn (Plays $plays): bool => false)]);
 
     expect($result->failure?->kind)->toBe(FailureKind::CountsUnreachable)
         ->and($result->failure->exactCalls)->toBe(['go' => 9])
@@ -64,20 +64,20 @@ it('names only the exact counts when the counts cannot be reached', function () 
 });
 
 it('does not call counts unreachable because the search stopped on a bug before it reached them', function () {
-    $result = searched([calling('go', 2, true)], [new Rule(RuleKind::Never, fn (Plays $plays): bool => $plays->steps() > 0, negated: true)]);
+    $result = searchedPlays([calling('go', 2, true)], [new Rule(RuleKind::Never, fn (Plays $plays): bool => $plays->steps() > 0, negated: true)]);
 
     expect($result->failure)->toBeNull()
         ->and($result->paths)->toBe(3);
 });
 
 it('reports unreachable counts even when every negated rule found its bug', function () {
-    $result = searched([calling('go', 9, true), calling('rest')], [new Rule(RuleKind::Never, fn (Plays $plays): bool => $plays->rests() > 0, negated: true)]);
+    $result = searchedPlays([calling('go', 9, true), calling('rest')], [new Rule(RuleKind::Never, fn (Plays $plays): bool => $plays->rests() > 0, negated: true)]);
 
     expect($result->failure?->kind)->toBe(FailureKind::CountsUnreachable);
 });
 
 it('stops the search as soon as every negated rule found its bug', function () {
-    $result = searched([calling('go'), calling('rest')], [new Rule(RuleKind::Never, fn (Plays $plays): bool => $plays->steps() > 0, negated: true)], 6);
+    $result = searchedPlays([calling('go'), calling('rest')], [new Rule(RuleKind::Never, fn (Plays $plays): bool => $plays->steps() > 0, negated: true)], 6);
 
     expect($result->failure)->toBeNull()
         ->and($result->paths)->toBe(2)
@@ -86,7 +86,7 @@ it('stops the search as soon as every negated rule found its bug', function () {
 });
 
 it('stops the search at the first broken rule and counts the paths it took', function () {
-    $result = searched([calling('go'), calling('rest')], [new Rule(RuleKind::Never, fn (Plays $plays): bool => $plays->steps() > 1)], 6);
+    $result = searchedPlays([calling('go'), calling('rest')], [new Rule(RuleKind::Never, fn (Plays $plays): bool => $plays->steps() > 1)], 6);
 
     expect($result->failure?->kind)->toBe(FailureKind::RuleBroken)
         ->and($result->failure->steps)->toHaveCount(2)
@@ -96,14 +96,14 @@ it('stops the search at the first broken rule and counts the paths it took', fun
 });
 
 it('reports a stall when every call is refused in a reachable state', function () {
-    $result = searched([calling('open')], [new Rule(RuleKind::Stall)], 3, Sealed::class);
+    $result = searchedPlays([calling('open')], [new Rule(RuleKind::Stall)], 3, Sealed::class);
 
     expect($result->failure?->kind)->toBe(FailureKind::Stalled)
         ->and($result->seconds)->toBeLessThan(60);
 });
 
 it('times a search that passes', function () {
-    $result = searched([calling('go', 1)], [new Rule(RuleKind::Never, fn (Plays $plays): bool => false)]);
+    $result = searchedPlays([calling('go', 1)], [new Rule(RuleKind::Never, fn (Plays $plays): bool => false)]);
 
     expect($result->failure)->toBeNull()
         ->and($result->seconds)->toBeLessThan(60);
@@ -158,14 +158,14 @@ it('keeps a refused call that moved the state as a step of the path', function (
 });
 
 it('reports no step when the very first state already fails', function () {
-    $result = searched([calling('go', 0)], [endsUpWrong()], 3);
+    $result = searchedPlays([calling('go', 0)], [endsUpWrong()], 3);
 
     expect($result->failure?->kind)->toBe(FailureKind::EndUpMissed)
         ->and($result->steps)->toBe(0);
 });
 
 it('reports the deepest path of a search that passes', function () {
-    $result = searched([calling('go')], [new Rule(RuleKind::Never, fn (Plays $plays): bool => false)], 3);
+    $result = searchedPlays([calling('go')], [new Rule(RuleKind::Never, fn (Plays $plays): bool => false)], 3);
 
     expect($result->failure)->toBeNull()
         ->and($result->steps)->toBe(3)
@@ -173,21 +173,21 @@ it('reports the deepest path of a search that passes', function () {
 });
 
 it('is complete when every path ends by itself', function () {
-    $result = searched([calling('go', 3, true)], [new Rule(RuleKind::Never, fn (Plays $plays): bool => false)], 3);
+    $result = searchedPlays([calling('go', 3, true)], [new Rule(RuleKind::Never, fn (Plays $plays): bool => false)], 3);
 
     expect($result->failure)->toBeNull()
         ->and($result->complete)->toBeTrue();
 });
 
 it('is complete when a call changes nothing', function () {
-    $result = searched([calling('noop')], [new Rule(RuleKind::Never, fn (Plays $plays): bool => false)], 2);
+    $result = searchedPlays([calling('noop')], [new Rule(RuleKind::Never, fn (Plays $plays): bool => false)], 2);
 
     expect($result->failure)->toBeNull()
         ->and($result->complete)->toBeTrue();
 });
 
 it('reports the first declared call when several calls break the rule at the same depth', function () {
-    $result = searched([calling('go'), calling('rest')], [new Rule(RuleKind::Never, fn (Plays $plays): bool => $plays->steps() + $plays->rests() > 0)], 3);
+    $result = searchedPlays([calling('go'), calling('rest')], [new Rule(RuleKind::Never, fn (Plays $plays): bool => $plays->steps() + $plays->rests() > 0)], 3);
 
     expect($result->failure?->steps[0]->method)->toBe('go')
         ->and($result->failure->steps)->toHaveCount(1);

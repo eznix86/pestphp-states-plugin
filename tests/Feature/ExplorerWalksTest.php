@@ -144,3 +144,11 @@ it('counts a fake outcome as reached once any random walk drew it', function () 
 
     expect(lastExploration()->notes)->toBe([]);
 });
+
+it('does not call counts unreachable when random walks stop on a negated bug', function () {
+    $rule = new Rule(RuleKind::Never, fn (Plays $plays): bool => $plays->steps() > 0, negated: true);
+    $result = walked([goes(2, true)], [$rule], 50);
+
+    expect(PlayLog::built())->toBe(1)
+        ->and($result->failure)->toBeNull();
+});
