@@ -40,11 +40,7 @@ final class Configuration
         $real = array_map($this->existing(...), $folders);
 
         foreach ($real as $path) {
-            Settings::folders()->add($path, $this->maxSteps, $this->maxStates);
-
-            if ($this->strict) {
-                Settings::folders()->markStrict($path);
-            }
+            Settings::register($path, $this->maxSteps, $this->maxStates, $this->strict);
         }
 
         pest()->group('states')->in(...$folders);

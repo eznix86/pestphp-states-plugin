@@ -22,9 +22,31 @@ final class Settings
 
     private static ?Folders $folders = null;
 
+    /**
+     * @var list<array{string, int, int, bool}>
+     */
+    private static array $registered = [];
+
+    public static function register(string $directory, int $maxSteps, int $maxStates, bool $strict): void
+    {
+        self::$registered[] = [$directory, $maxSteps, $maxStates, $strict];
+    }
+
     public static function folders(): Folders
     {
-        return self::$folders ??= new Folders;
+        if (! self::$folders instanceof Folders) {
+            self::$folders = new Folders;
+
+            foreach (self::$registered as [$directory, $maxSteps, $maxStates, $strict]) {
+                self::$folders->add($directory, $maxSteps, $maxStates);
+
+                if ($strict) {
+                    self::$folders->markStrict($directory);
+                }
+            }
+        }
+
+        return self::$folders;
     }
 
     public static function maxSteps(string $testFile, ?int $explicit): int
