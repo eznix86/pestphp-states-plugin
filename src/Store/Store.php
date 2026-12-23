@@ -36,5 +36,10 @@ interface Store
      */
     public function snapshot(): array;
 
+    /**
+     * @return list<string>
+     */
+    public function unwatchedWrites(): array;
+
     public function stop(): void;
 }

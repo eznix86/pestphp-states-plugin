@@ -144,7 +144,7 @@ toNever broken, after 2 steps
   Hint: PaymentGateway::charge threw TimeoutException, then was called again and succeeded.
 ```
 
-Under Laravel the fake is bound in the container. A fake must end with `mayReturn()`, or the test throws "has no outcomes". To stub a method on the subject itself, call `shouldReceive('fetchRate')->mayReturn(1.0, 1.2)` on `expect(...)` directly. Add the timeout outcome: the bug above only shows when the fake can time out.
+Under Laravel the fake is bound in the container. A fake must end with `mayReturn()`, or the test throws "has no outcomes". It must also list every method the code can reach, void ones too (`shouldReceive('send')->mayReturn(null)`). Mistake: leaving `send()` out. Fix: add it, or the call fails as `Received Mailer::send(), but no expectations were specified`. To stub a method on the subject itself, call `shouldReceive('fetchRate')->mayReturn(1.0, 1.2)` on `expect(...)` directly. Add the timeout outcome: the bug above only shows when the fake can time out.
 
 ## State that counts: watching, ignoring
 
@@ -154,6 +154,8 @@ For an Eloquent subject, the subject row is the state. Add the tables a rule rea
 ->watching(Payment::class, Shipment::class)
 ->ignoring('note', 'last_seen_at')
 ```
+
+A plain class that wraps services has no row of its own. Without `watching(Model::class, ...)` its database writes are not part of the state: the printed path shows no table change, and `onEveryStep` gets the same live database for `$before` and `$after`, so a rule like `$after->stored() > $before->stored()` passes silently. Fix: watch the tables the rules read, and keep the values an `onEveryStep` rule compares on public properties of the subject (`public int $paid`). `strict()` fails on the note "Calls write to tables that are not part of the state: payments. Add watching(...) so rules see those changes."
 
 Mistake: a rule reads `$order->payments()->count()` but `Payment` is not watched. Fix: add `watching(Payment::class)`. Mistake: a free text column with many values blows up the search. Fix: `ignoring()` it. Three values of `note` give 4 states, and `ignoring('note')` gives 1.
 

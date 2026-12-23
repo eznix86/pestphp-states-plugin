@@ -244,7 +244,7 @@ final class Explorer
 
         $failure = $this->unreachable() ?? $this->rules->missingBug() ?? $this->unlive(null, false);
 
-        return new Result($failure, $done, $depth, microtime(true) - $started, paths: $done, seed: $walks->seed, notes: $failure instanceof Failure ? [] : $this->coverage->notes(true));
+        return new Result($failure, $done, $depth, microtime(true) - $started, paths: $done, seed: $walks->seed, notes: $failure instanceof Failure ? [] : $this->coverage->notes(true, $this->store->unwatchedWrites()));
     }
 
     private function search(float $started): Result
@@ -345,7 +345,7 @@ final class Explorer
         $complete = ! $bounded && array_diff_key($frontier, $this->seen) === [];
         $failure = $this->unreachable() ?? $this->rules->missingBug() ?? $this->unlive($graph, $complete);
 
-        return new Result($failure, count($this->seen), $depth, microtime(true) - $started, $complete, $paths, notes: $failure instanceof Failure ? [] : $this->coverage->notes(false));
+        return new Result($failure, count($this->seen), $depth, microtime(true) - $started, $complete, $paths, notes: $failure instanceof Failure ? [] : $this->coverage->notes(false, $this->store->unwatchedWrites()));
     }
 
     private function racing(Outcome $outcome): bool
@@ -417,7 +417,7 @@ final class Explorer
             return null;
         }
 
-        return new Failure(FailureKind::CountsUnreachable, [], exactCalls: $this->exactCalls(), maxSteps: $this->maxSteps);
+        return new Failure(FailureKind::CountsUnreachable, [], exactCalls: $this->exactCalls(), maxSteps: $this->maxSteps, refused: $this->coverage->refusedCalls());
     }
 
     /**

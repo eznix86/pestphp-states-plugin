@@ -41,6 +41,17 @@ This fails when `shipThenMarkPaid()` writes `status`, then `note`, as two autoco
 
 Each request gets its own copy of the subject and its own container singletons. Only the database, the fakes and static properties are shared.
 
+The constructor runs again for every request. Mistake: a constructor that creates a row, so each request works on its own row and never touches the same one: the test passes and proves nothing. Fix: find or reuse the row.
+
+```php
+public function __construct()
+{
+    $this->order = Order::query()->firstOrCreate(['id' => 1], ['status' => 'pending']);
+}
+```
+
+Both requests now pay order 1, and a missing lock fails the rule.
+
 ## What the simulated backend refuses
 
 With `concurrently()`, the simulator needs to track every write. It throws a `LogicException` that names the cause:

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Eznix86\PestStates\Settings;
+use Eznix86\PestStates\Tests\Fixtures\CappedWallet;
 use Eznix86\PestStates\Tests\Fixtures\Counter;
 use Eznix86\PestStates\Tests\Fixtures\Gate;
 use Eznix86\PestStates\Tests\Fixtures\Ledger;
@@ -167,7 +168,27 @@ it('fails when every path refuses the call that must happen', function () {
         ->maxSteps(3)
         ->toNever(fn () => false));
 
-    expect($message)->toContain('No path calls push() exactly 2 times within maxSteps 3.');
+    expect($message)->toContain('No path calls push() exactly 2 times within maxSteps 3. push() was always refused. Raise');
+});
+
+it('names every exact call that is always refused', function () {
+    $message = explorationFailure(fn () => expect(CappedWallet::class)
+        ->canReceive('deposit')->with([20])->once()
+        ->canReceive('withdraw')->with([5])->once()
+        ->mayThrow(NotAllowed::class)
+        ->maxSteps(3)
+        ->toNever(fn () => false));
+
+    expect($message)->toContain('No path calls deposit() exactly 1 time and withdraw() exactly 1 time within maxSteps 3. deposit() and withdraw() were always refused. Raise');
+});
+
+it('names no blocker when the call is allowed and the steps run out', function () {
+    $message = explorationFailure(fn () => expect(Counter::class)
+        ->canReceive('increment')->times(5)
+        ->maxSteps(3)
+        ->toNever(fn () => false));
+
+    expect($message)->toContain('within maxSteps 3. Raise maxSteps');
 });
 
 it('needs a limit after atMost()', function () {

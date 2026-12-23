@@ -55,4 +55,4 @@ toEventually cannot be decided, 1 states
   maxSteps 1 cut the exploration short, so toEventually(...) cannot be decided. A liveness rule needs every state. Raise maxSteps().
 ```
 
-Fix: raise `maxSteps()`, or run without `--random`. A loop found in a cut run is still reported.
+Fix: cap the calls so every path ends inside `maxSteps`: `->canReceive('retry')->atMost()->times(2)` (or `->once()`). The cap turns "cannot be decided" into a result. Or raise `maxSteps()`, or run without `--random`. A loop found in a cut run is still reported.

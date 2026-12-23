@@ -93,6 +93,11 @@ final class ObjectStore implements Store
         return $this->snapshot->display($this->subject());
     }
 
+    public function unwatchedWrites(): array
+    {
+        return [];
+    }
+
     public function stop(): void
     {
         $this->clock?->restore();

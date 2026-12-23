@@ -60,9 +60,10 @@ final class CoverageNotes
     }
 
     /**
+     * @param  list<string>  $unwatched
      * @return list<string>
      */
-    public function notes(bool $random): array
+    public function notes(bool $random, array $unwatched): array
     {
         $refused = [];
         $unoffered = [];
@@ -83,8 +84,27 @@ final class CoverageNotes
             $refused === [] ? null : 'Calls never allowed, always refused: '.self::listed($refused),
             $unoffered === [] ? null : 'Calls never offered: '.self::listed($unoffered),
             ($unreached = $this->unreachedOutcomes()) === [] ? null : 'Fake outcomes never reached: '.self::listed($unreached),
+            $unwatched === [] ? null : 'Calls write to tables that are not part of the state: '.self::listed($unwatched).'. Add watching(...) so rules see those changes.',
             $random && $this->spec->hasRule(RuleKind::Stall) ? 'toNeverStall() is not checked with --random.' : null,
         ]));
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function refusedCalls(): array
+    {
+        $refused = [];
+
+        foreach ($this->spec->calls as $index => $call) {
+            $options = array_filter($this->options, fn (Option $option): bool => $option->call === $index);
+
+            if ($call->exact && array_all($options, fn (Option $option): bool => isset($this->offered[$option->id]) && ! isset($this->allowed[$option->id]))) {
+                $refused[] = $call->method;
+            }
+        }
+
+        return $refused;
     }
 
     /**

@@ -66,12 +66,15 @@ final class DatabaseStore implements Store
 
     private readonly Writes $writes;
 
+    private readonly Writes $called;
+
     public function __construct()
     {
         $this->ambient = new Ambient;
         $this->subjects = new Subjects;
         $this->queue = new QueueWiring;
-        $this->writes = new Writes;
+        $this->writes = new Writes(true);
+        $this->called = new Writes(false);
     }
 
     public function start(Spec $spec, Run $run): void
@@ -84,10 +87,13 @@ final class DatabaseStore implements Store
         $this->app = Laravel::app();
         $this->real = $spec->connection === null ? null : new RealConnections($this->app, $spec->connection);
 
+        $events = $this->app->make(Dispatcher::class);
+        $this->called->listen($events);
+
         if ($this->real instanceof RealConnections) {
             $this->connection = $this->real->main();
             $this->writes->forget();
-            $this->writes->listen($this->app->make(Dispatcher::class));
+            $this->writes->listen($events);
 
             try {
                 $this->real->reseed($this->reseeded($spec), ! $this->checked);
@@ -123,6 +129,16 @@ final class DatabaseStore implements Store
     }
 
     public function call(Step $step, ?Closure $atCommit = null): void
+    {
+        $this->called->during(fn () => $this->perform($step, $atCommit));
+    }
+
+    public function unwatchedWrites(): array
+    {
+        return $this->started ? array_values(array_diff($this->called->tables(), $this->tables->names)) : [];
+    }
+
+    private function perform(Step $step, ?Closure $atCommit): void
     {
         $this->clock?->apply($step);
         $scope = $this->ambient->scope();

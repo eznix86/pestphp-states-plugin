@@ -324,10 +324,13 @@ final class Trace
             array_keys($failure->exactCalls),
         );
 
+        $refused = $failure->refused === [] ? '' : sprintf(' %s %s always refused.', self::sentenceList(array_map(fn (string $method): string => $method.'()', $failure->refused)), count($failure->refused) === 1 ? 'was' : 'were');
+
         return sprintf(
-            'No path calls %s within maxSteps %d. Raise maxSteps, lower the counts, or use atMost()->times() when the call may be skipped.',
+            'No path calls %s within maxSteps %d.%s Raise maxSteps, lower the counts, or use atMost()->times() when the call may be skipped.',
             self::sentenceList($counts),
             $failure->maxSteps ?? 0,
+            $refused,
         );
     }
 
