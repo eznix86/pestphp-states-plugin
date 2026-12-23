@@ -98,3 +98,14 @@ it('gives null to a toNever rule when the row was deleted', function () {
 
     expect($message)->toContain('toNever broken, after 1 step');
 });
+
+it('shows the source line of the call that broke the rule on a model subject', function () {
+    $message = explorationFailure(fn () => expect(Order::factory()->pending())
+        ->fake(PaymentGateway::class, fn ($fake) => $fake->shouldReceive('charge')->mayReturn('ok'))
+        ->canReceive('pay')->with([100])->once()
+        ->canReceive('tamper')
+        ->mayThrow(NotAllowed::class)
+        ->onEveryStep(paidStaysPaid()));
+
+    expect($message)->toMatch('#tests/Fixtures/Laravel/Order\.php:156\s+tamper\(\)#');
+});

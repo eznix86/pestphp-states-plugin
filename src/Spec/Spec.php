@@ -86,13 +86,16 @@ final class Spec
 
     public function subjectName(): string
     {
-        $class = match (true) {
+        return Name::short($this->subjectClass());
+    }
+
+    public function subjectClass(): string
+    {
+        return match (true) {
             $this->subject instanceof Factory => $this->subject->modelName(),
             is_object($this->subject) => $this->subject::class,
             default => $this->subject,
         };
-
-        return Name::short($class);
     }
 
     public function isRefusal(\Throwable $e): bool

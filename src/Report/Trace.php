@@ -251,7 +251,7 @@ final class Trace
             return null;
         }
 
-        $class = is_object($spec->subject) ? $spec->subject::class : $spec->subject;
+        $class = $spec->subjectClass();
         $method = $failure->steps[array_key_last($failure->steps)]->method;
 
         try {

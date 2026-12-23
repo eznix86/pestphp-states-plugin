@@ -55,25 +55,45 @@ Send an idempotency key with each call, or check for an earlier attempt before r
 
 ## Installation
 
+Requirements: PHP 8.4 or newer, Pest 5 and PHPUnit 13.
+
 ```bash
-composer require eznix86/pestphp-states-plugin --dev
+composer require --dev phpunit/phpunit:^13 eznix86/pestphp-states-plugin -W
 ```
 
-Add the folder for your state tests in `tests/Pest.php`:
+A fresh Laravel app pins PHPUnit 12, so name `phpunit/phpunit:^13` in the same command. If Composer asks, allow the Pest plugin:
+
+```bash
+composer config allow-plugins.pestphp/pest-plugin true
+```
+
+When there is no `tests/Pest.php`, create it:
+
+```bash
+vendor/bin/pest --init
+```
+
+Create the folder for your state tests, then add it in `tests/Pest.php`:
+
+```bash
+mkdir tests/States
+```
 
 ```php
 states()->maxSteps(6)->in('States');
 ```
 
-With Laravel, also run that folder with your test case and a database:
+`states()->in('States')` throws when the folder does not exist.
+
+With Laravel, also run that folder with your test case and a database. In the file that `pest --init` made, add `'States'` to `->in()` and uncomment `RefreshDatabase`:
 
 ```php
-pest()->extend(Tests\TestCase::class)
-    ->use(Illuminate\Foundation\Testing\RefreshDatabase::class)
+pest()->extend(TestCase::class)
+    ->use(RefreshDatabase::class)
     ->in('Feature', 'States');
 ```
 
-Laravel is optional. Plain PHP classes work without it.
+Laravel is optional. Plain PHP classes work without it, but each class under test must be autoloadable, for example with a PSR-4 entry in `composer.json`.
 
 Create a new state test:
 
@@ -95,6 +115,8 @@ expect(Order::factory()->pending())            // from an Eloquent factory
 ```
 
 Every path starts again from this starting state.
+
+`pending()` is a state you define on your own factory. A plain `Order::factory()` works too.
 
 ### Which calls
 
@@ -169,7 +191,13 @@ Liveness rules need a complete run. On a bounded run they fail and say why.
 
 You can chain several rules. They are all checked in one exploration.
 
-`onEveryStep` checks a call that throws an exception from `mayThrow()` too, when the call changed the subject. On an Eloquent subject, `$before` holds the row's columns. Reading a relation on `$before` throws, so read relations through `$after` only. When a call deletes the row, `$after` is `null`, so write `fn (?Order $before, ?Order $after) => ...` to state that a paid order is never deleted.
+`onEveryStep` checks a call that throws an exception from `mayThrow()` too, when the call changed the subject. On an Eloquent subject, `$before` holds the row's columns. Reading a relation on `$before` throws, so read relations through `$after` only.
+
+`$before` and `$after` are never `null`, except on an Eloquent subject whose row a call deletes. `$after` is then `null` for that step, and `$before` is `null` for the steps after it. Type them as `?Order` only when a call can delete the row, such as in a rule that a paid order is never deleted:
+
+```php
+->onEveryStep(fn (?Order $before, ?Order $after) => $before?->status !== 'paid' || $after !== null)
+```
 
 A path ends when no call is allowed, or when `maxSteps` cuts it in a new state. A path that returns to a state already seen is not an end.
 
