@@ -2,15 +2,14 @@
 
 declare(strict_types=1);
 
-use Eznix86\PestStates\Database\Deadlock;
 use Eznix86\PestStates\Database\RealBackend;
 use Eznix86\PestStates\Database\RealConnections;
 use Eznix86\PestStates\Database\Scheduler;
 use Eznix86\PestStates\Result\Step;
 use Eznix86\PestStates\Tests\Fixtures\Scheduling\EmbeddedConnector;
+use Eznix86\PestStates\Tests\Fixtures\Scheduling\EmbeddedPdo;
 use Eznix86\PestStates\Tests\Fixtures\Scheduling\ScriptedIsolation;
 use Eznix86\PestStates\Tests\Fixtures\Scheduling\ScriptedRun;
-use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
 
 function embedded(string $driver): RealConnections
@@ -31,6 +30,14 @@ function runOnReal(RealConnections $real, array $requests, ?ScriptedRun $run = n
     $failures = (new Scheduler($real->main(), $run ?? new ScriptedRun, $step, $mayCrash, $backend ?? new RealBackend($real), new ScriptedIsolation, $atCommit))->run($requests);
 
     return [$failures, $step];
+}
+
+/**
+ * @return list<string>
+ */
+function embeddedTrace(Step $step): array
+{
+    return array_map(fn ($query): string => $query->fiber.' '.$query->type->value, $step->queries);
 }
 
 function lockingRow(int $row): Closure
@@ -167,29 +174,43 @@ it('looks at what is committed through the main connection', function () {
 
 it('leaves the lock conflicts to the database, which settles them', function () {
     $real = embedded('pgsql');
-    $run = new ScriptedRun([1, 2, 1]);
 
-    $outcome = fn () => runOnReal($real, [function (): void {
+    [$failures, $step] = runOnReal($real, [function (): void {
         lockingRow(1)();
         DB::connection('embedded')->select('select * from items where id = ? /*for update*/', [2]);
     }, function (): void {
         lockingRow(2)();
         DB::connection('embedded')->select('select * from items where id = ? /*for update*/', [1]);
-    }], $run);
+    }], new ScriptedRun([1, 2, 1]));
 
-    expect($outcome)->not->toThrow(Deadlock::class)
-        ->and($run->offered)->toBe([[1, 2], [1, 2], [1, 2], [2]]);
+    expect($failures)->toBe([])
+        ->and(embeddedTrace($step))->toBe(['1 begin', '2 begin', '1 select', '2 select', '1 select', '2 select']);
 });
 
-it('keeps a probing connection from being blocked on a statement the database refuses to wait for', function () {
+it('puts a statement the database refuses to wait for behind the requests that can go on', function () {
     $real = embedded('pgsql');
-    $blocked = [];
+    EmbeddedPdo::$lockTimeouts = 1;
 
-    runOnReal($real, [function () use (&$blocked): void {
-        $blocked[] = DB::connection('embedded');
-    }]);
+    [$failures, $step] = runOnReal($real, [lockingRow(1), lockingRow(1)]);
 
-    expect($blocked[0])->toBeInstanceOf(Connection::class)
-        ->and($blocked[0]->onBlocked)->toBeInstanceOf(Closure::class)
-        ->and($blocked[0]->onDeadlock)->toBeInstanceOf(Closure::class);
+    expect($failures)->toBe([])
+        ->and(EmbeddedPdo::$lockTimeouts)->toBe(0)
+        ->and(embeddedTrace($step))->toBe(['1 begin', '2 begin', '2 select', '1 select']);
+});
+
+it('publishes a transaction that wrote before a statement the database refused to wait for', function () {
+    $real = embedded('pgsql');
+    EmbeddedPdo::$lockTimeouts = 1;
+    $published = 0;
+
+    [$failures] = runOnReal($real, [function (): void {
+        DB::connection('embedded')->beginTransaction();
+        DB::connection('embedded')->insert('insert into items (id) values (1)');
+        DB::connection('embedded')->select('select * from items where id = ? /*for update*/', [1]);
+        DB::connection('embedded')->commit();
+    }, fn () => DB::connection('embedded')->select('select 1')], atCommit: function () use (&$published): void {
+        $published++;
+    });
+
+    expect($failures)->toBe([])->and(EmbeddedPdo::$lockTimeouts)->toBe(0)->and($published)->toBe(1);
 });

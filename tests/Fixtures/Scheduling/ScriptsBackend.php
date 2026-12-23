@@ -10,59 +10,36 @@ use Illuminate\Database\Connection;
 
 trait ScriptsBackend
 {
-    /**
-     * @var list<string>
-     */
-    public array $log = [];
-
-    /**
-     * @var array<int, int>
-     */
-    public array $levels = [];
-
-    public bool $probing = false;
-
     public function __construct(public readonly Connection $connection) {}
 
     public function start(Scheduler $scheduler, int $requests): void
     {
         Scheduler::attach($this->connection);
-        $this->log[] = 'start '.$requests;
     }
 
-    public function enter(int $id): void
-    {
-        $this->log[] = 'enter '.$id;
-    }
+    public function enter(int $id): void {}
 
     public function owns(Connection $connection): bool
     {
         return $connection === $this->connection;
     }
 
-    public function abort(int $id, ?int $mark): void
-    {
-        $this->log[] = 'abort '.$id.' '.($mark ?? 'none');
-    }
+    public function abort(int $id, ?int $mark): void {}
 
     public function probes(): bool
     {
-        return $this->probing;
+        return false;
     }
 
     public function level(int $id): int
     {
-        return $this->levels[$id] ?? $this->connection->transactionLevel();
+        return $this->connection->transactionLevel();
     }
 
     public function committed(Closure $look): void
     {
-        $this->log[] = 'committed';
         $look();
     }
 
-    public function finish(): void
-    {
-        $this->log[] = 'finish';
-    }
+    public function finish(): void {}
 }

@@ -8,29 +8,12 @@ use Eznix86\PestStates\Database\Isolation;
 
 final class ScriptedIsolation implements Isolation
 {
-    public ?int $current = null;
+    public function enter(int $id): void {}
 
-    public string $shared = '';
-
-    /**
-     * @var list<string>
-     */
-    public array $log = [];
-
-    public function enter(int $id): void
-    {
-        $this->current = $id;
-        $this->log[] = 'enter '.$id;
-    }
-
-    public function leave(): void
-    {
-        $this->current = null;
-        $this->log[] = 'leave';
-    }
+    public function leave(): void {}
 
     public function shared(): string
     {
-        return $this->shared;
+        return '';
     }
 }

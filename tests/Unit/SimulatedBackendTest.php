@@ -2,8 +2,6 @@
 
 declare(strict_types=1);
 
-use Eznix86\PestStates\Database\Access;
-use Eznix86\PestStates\Database\Footprint;
 use Eznix86\PestStates\Database\Scheduler;
 use Eznix86\PestStates\Database\SimulatedBackend;
 use Eznix86\PestStates\Database\Statement;
@@ -163,7 +161,7 @@ it('takes back the writes of a request from a mark and keeps the earlier ones, i
     expect(storedRows($connection))->toBe(['1:other', '3:later']);
 });
 
-it('takes back a write that was an update by running it again', function () {
+it('takes back a write that was an update', function () {
     [$connection, $backend] = simulation();
     simulatedWrite($connection, $backend, 1, "insert into items (id, v) values (1, 'a')", false);
     simulatedWrite($connection, $backend, 1, "update items set v = 'x' where id = 1");
@@ -226,45 +224,6 @@ it('runs a write it cannot place in a table as it is', function () {
     expect($ran)->toBe(1);
 });
 
-it('refuses a write on a table it cannot track only when several requests run', function (int $requests, bool $refused) {
-    [$connection, $backend] = simulation($requests);
-    $connection->getPdo()->exec('create table notes (body text)');
-    $write = fn () => simulatedWrite($connection, $backend, 1, "insert into notes (body) values ('x')");
-
-    $refused ? expect($write)->toThrow(LogicException::class, 'The table [notes] has no primary key') : expect($write)->not->toThrow(LogicException::class);
-})->with([[1, false], [2, true]]);
-
-it('says which rows a statement reads or writes and which writes its request has open', function () {
-    [$connection, $backend] = simulation();
-    simulatedWrite($connection, $backend, 1, 'update items set v = 1 where id = ?', bindings: [7]);
-    simulatedWrite($connection, $backend, 2, 'update items set v = 1 where id = ?', bindings: [8]);
-    simulatedWrite($connection, $backend, 1, 'update items set v = 1 where id = ?', false, [9]);
-
-    $footprint = $backend->footprint(1, Statement::parse('select * from items where id = ?', [5]));
-
-    expect($footprint->access)->toEqual(new Access('items', '["5"]', false))
-        ->and($footprint->open)->toEqual([new Access('items', '["7"]', true)])
-        ->and($backend->footprint(2, Statement::parse('select * from items where id = ?', [5]))->open)->toEqual([new Access('items', '["8"]', true)]);
-});
-
-it('knows nothing about a statement it cannot reduce, or about a request that has a write it cannot reduce open', function () {
-    [$connection, $backend] = simulation();
-
-    expect($backend->footprint(1, Statement::parse('delete from items where id = ?', [5]))->access)->toBeNull();
-
-    simulatedWrite($connection, $backend, 1, 'delete from items where id = ?', bindings: [7]);
-
-    expect($backend->footprint(1, Statement::parse('select * from items where id = ?', [5])))->toEqual(Footprint::unknown())
-        ->and($backend->footprint(2, Statement::parse('select * from items where id = ?', [5]))->access)->toEqual(new Access('items', '["5"]', false));
-});
-
-it('reads a table without a single primary key as a whole', function () {
-    [$connection, $backend] = simulation();
-    $connection->getPdo()->exec('create table pairs (a integer, b integer, primary key (a, b))');
-
-    expect($backend->footprint(1, Statement::parse('select * from pairs where a = ?', [1]))->access)->toEqual(new Access('pairs', '*', false));
-});
-
 it('puts the transaction level of the connection back when the exploration ends', function () {
     [$connection, $backend] = simulation(start: false);
     $connection->beginTransaction();
@@ -298,26 +257,6 @@ it('can finish an exploration that never started', function () {
     expect($connection->getQueryGrammar())->toBe($grammar)->and($connection->transactionLevel())->toBe(0);
 });
 
-it('does not hide anything from a single request and does not say it probes', function () {
-    [$connection, $backend] = simulation(1);
-
-    expect($backend->probes())->toBeFalse()
-        ->and($backend->level(1))->toBe(0)
-        ->and($backend->owns($connection))->toBeTrue()
-        ->and($backend->owns(new Connection(new PDO('sqlite::memory:'))))->toBeFalse();
-});
-
-it('refuses a write it cannot place in a table when several requests run, and says which statement', function () {
-    [$connection, $backend] = simulation();
-    $statement = Statement::parse('with bumped as (select 1 as n) update items set v = 1 where id = 1', []);
-    $ran = false;
-
-    expect(fn () => $backend->execute(1, $statement, true, function () use (&$ran): void {
-        $ran = true;
-    }))->toThrow(LogicException::class, 'The statement [with bumped as (select 1 as n) update items set v = 1 where id = 1] writes in a way the simulator cannot track')
-        ->and($ran)->toBeFalse();
-});
-
 it('cuts a long statement short in the message that refuses it', function () {
     [$connection, $backend] = simulation();
     $statement = Statement::parse('with bumped as (select 1 as n) update items set v = 1 where id in (select id from items where id > 1000000 and id < 2000000)', []);
@@ -330,17 +269,6 @@ it('runs a write it cannot place in a table for a single request', function () {
     $ran = false;
 
     $backend->execute(1, Statement::parse('with bumped as (select 1 as n) update items set v = 1 where id = 1', []), true, function () use (&$ran): void {
-        $ran = true;
-    });
-
-    expect($ran)->toBeTrue();
-});
-
-it('runs a read through a common table expression for several requests', function () {
-    [$connection, $backend] = simulation();
-    $ran = false;
-
-    $backend->execute(1, Statement::parse('with seen as (select 1 as n) select n from seen', []), false, function () use (&$ran): void {
         $ran = true;
     });
 

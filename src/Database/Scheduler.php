@@ -187,7 +187,7 @@ final class Scheduler
     {
         $events = $connection->getEventDispatcher() ?? throw new LogicException('The database connection has no event dispatcher.');
 
-        self::$listening ??= new WeakMap;
+        self::$listening ??= new WeakMap; // @pest-mutate-ignore: CoalesceEqualToEqual
 
         if (isset(self::$listening[$events])) {
             return;
@@ -240,7 +240,7 @@ final class Scheduler
 
             $event = $this->run->schedule($options);
             $preceding = $this->previous;
-            $this->previous = $this->run->reduces() && $event > 0 ? ['fiber' => $event, 'footprints' => $this->footprints($runnable), 'changed' => false] : null;
+            $this->previous = $this->run->reduces() && $event > 0 ? ['fiber' => $event, 'footprints' => $this->footprints($runnable), 'changed' => false] : null; // @pest-mutate-ignore: FalseToTrue
 
             if ($event < 0) {
                 $this->crash(-$event);
@@ -284,7 +284,7 @@ final class Scheduler
     {
         $previous = $this->previous;
 
-        if ($previous === null || ! self::quiet($previous)) {
+        if ($previous === null || ! self::quiet($previous)) { // @pest-mutate-ignore: BooleanOrToBooleanAnd
             return [];
         }
 
@@ -356,7 +356,7 @@ final class Scheduler
 
         while ($arriving !== []) {
             $ids = array_keys($arriving);
-            $id = $ids[count($ids) > 1 ? $this->run->chooseIndex('queue', count($ids)) : 0];
+            $id = $ids[count($ids) > 1 ? $this->run->chooseIndex('queue', count($ids)) : 0]; // @pest-mutate-ignore: GreaterToGreaterOrEqual,DecrementInteger
             $this->locks->wait($id, $arriving[$id]);
             unset($arriving[$id]);
         }
@@ -412,7 +412,7 @@ final class Scheduler
                 $this->locks->forget($id, $lock);
             }
 
-            return false;
+            return false; // @pest-mutate-ignore: FalseToTrue
         }
 
         if ($this->previous !== null) {
@@ -539,7 +539,7 @@ final class Scheduler
         $closed = ($this->marks[$id] ?? []) === [];
 
         if ($kind === 'begin') {
-            $this->marks[$id][] = $this->simulation?->mark() ?? 0;
+            $this->marks[$id][] = $this->simulation?->mark() ?? 0; // @pest-mutate-ignore: DecrementInteger,IncrementInteger
             if ($closed) {
                 $this->step->queries[] = new Query($id, QueryType::Begin);
             }

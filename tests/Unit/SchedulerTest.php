@@ -2,21 +2,26 @@
 
 declare(strict_types=1);
 
-use Eznix86\PestStates\Database\Access;
 use Eznix86\PestStates\Database\Backend;
 use Eznix86\PestStates\Database\Deadlock;
-use Eznix86\PestStates\Database\Footprint;
+use Eznix86\PestStates\Database\Isolation;
 use Eznix86\PestStates\Database\Pruned;
 use Eznix86\PestStates\Database\Scheduler;
+use Eznix86\PestStates\Database\SimulatedBackend;
 use Eznix86\PestStates\Result\Step;
+use Eznix86\PestStates\Store\Scope;
+use Eznix86\PestStates\Store\SharedState;
+use Eznix86\PestStates\Tests\Fixtures\Registry;
 use Eznix86\PestStates\Tests\Fixtures\Scheduling\ScriptedBackend;
 use Eznix86\PestStates\Tests\Fixtures\Scheduling\ScriptedIsolation;
 use Eznix86\PestStates\Tests\Fixtures\Scheduling\ScriptedRun;
 use Eznix86\PestStates\Tests\Fixtures\Scheduling\ScriptedSimulation;
+use Illuminate\Container\Container;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Database\Events\TransactionRolledBack;
+use Illuminate\Database\SQLiteConnection;
 use Illuminate\Events\Dispatcher;
 
 function schedulingConnection(string $driver = 'sqlite'): Connection
@@ -33,9 +38,9 @@ function schedulingConnection(string $driver = 'sqlite'): Connection
  * @param  list<Closure(): mixed>  $requests
  * @return array{array<int, Throwable>, Step}
  */
-function schedule(array $requests, Backend $backend, ?ScriptedRun $run = null, ?ScriptedIsolation $isolation = null, bool $mayCrash = false, ?Closure $atCommit = null, ?stdClass $handle = null): array
+function schedule(array $requests, Backend $backend, ?ScriptedRun $run = null, ?Isolation $isolation = null, bool $mayCrash = false, ?Closure $atCommit = null, ?stdClass $handle = null, ?Connection $on = null): array
 {
-    $connection = $backend instanceof ScriptedBackend || $backend instanceof ScriptedSimulation ? $backend->connection : throw new LogicException('Scripted backends only.');
+    $connection = $on ?? ($backend instanceof ScriptedBackend || $backend instanceof ScriptedSimulation ? $backend->connection : throw new LogicException('Scripted backends only.'));
     $step = new Step('act', []);
     $scheduler = new Scheduler($connection, $run ?? new ScriptedRun, $step, $mayCrash, $backend, $isolation ?? new ScriptedIsolation, $atCommit);
     $handle ??= new stdClass;
@@ -69,9 +74,23 @@ function holding(Connection $connection, int $row, bool $thenSelect = false): Cl
     };
 }
 
-function itemsFootprint(): Closure
+function simulatedConnection(): SQLiteConnection
 {
-    return fn (int $id, $statement): Footprint => new Footprint(new Access('items', json_encode([(string) $id]), true));
+    $pdo = new PDO('sqlite::memory:');
+    $pdo->exec('create table items (id integer primary key, v text)');
+    $pdo->exec('create table pairs (a integer, b integer, primary key (a, b))');
+    $connection = new SQLiteConnection($pdo);
+    $connection->setEventDispatcher(new Dispatcher);
+
+    return $connection;
+}
+
+/**
+ * @return list<string>
+ */
+function storedItems(Connection $connection): array
+{
+    return array_map(fn (object $row): string => $row->id.':'.$row->v, $connection->getPdo()->query('select id, v from items order by id')->fetchAll(PDO::FETCH_OBJ));
 }
 
 /**
@@ -93,64 +112,33 @@ it('runs the statements of every request in the order the run chooses', function
         ->and(array_map(fn ($query): string => $query->sql, $step->queries))->toBe(['select 2', 'select 1']);
 });
 
-it('leaves the isolation and finishes the backend even when the requests deadlock', function () {
-    $connection = schedulingConnection();
-    $backend = new ScriptedBackend($connection);
-    $isolation = new ScriptedIsolation;
-    $row = fn (int $first, int $second) => function () use ($connection, $first, $second): void {
+it('puts the connection back as it was and reports the deadlock', function () {
+    $connection = simulatedConnection();
+    $connection->beginTransaction();
+    $grammar = $connection->getQueryGrammar();
+    $both = fn (int $first, int $second) => function () use ($connection, $first, $second): void {
         $connection->beginTransaction();
         $connection->select('select * from items where id = ? /*for update*/', [$first]);
         $connection->select('select * from items where id = ? /*for update*/', [$second]);
     };
 
-    expect(fn () => schedule([$row(1, 2), $row(2, 1)], $backend, new ScriptedRun([1, 2]), $isolation))->toThrow(Deadlock::class)
-        ->and($isolation->log)->toContain('leave')
-        ->and(end($backend->log))->toBe('finish');
+    expect(fn () => schedule([$both(1, 2), $both(2, 1)], new SimulatedBackend($connection), new ScriptedRun([1, 2]), on: $connection))->toThrow(Deadlock::class)
+        ->and($connection->getQueryGrammar())->toBe($grammar)
+        ->and($connection->transactionLevel())->toBe(1);
 });
 
-it('enters each request in the backend and the isolation before it starts and before each of its statements', function () {
+it('follows the transactions of every exploration run on one connection', function () {
     $connection = schedulingConnection();
-    $backend = new ScriptedBackend($connection);
-    $isolation = new ScriptedIsolation;
-    $seen = [];
-    $request = function (int $id) use ($connection, $isolation, &$seen): Closure {
-        return function () use ($connection, $isolation, $id, &$seen): void {
-            $connection->select('select 1');
-            $seen[] = $id.' under '.$isolation->current;
-        };
+    $transaction = fn (int $id) => function () use ($connection, $id): void {
+        $connection->beginTransaction();
+        $connection->insert('insert into items (id) values (?)', [$id]);
+        $connection->commit();
     };
 
-    schedule([$request(1), $request(2)], $backend, new ScriptedRun([2, 1]), $isolation);
+    schedule([$transaction(1)], new ScriptedBackend($connection));
+    [, $step] = schedule([$transaction(2)], new ScriptedBackend($connection));
 
-    expect($backend->log)->toBe(['start 2', 'enter 1', 'enter 2', 'enter 2', 'enter 1', 'finish'])
-        ->and($isolation->log)->toBe(['enter 1', 'enter 2', 'enter 2', 'enter 1', 'leave'])
-        ->and($seen)->toBe(['2 under 2', '1 under 1']);
-});
-
-it('tells the simulation after each statement that ran on its own connection and ignores the others', function () {
-    $connection = schedulingConnection();
-    $other = new Connection(new PDO('sqlite::memory:'), '', '', ['driver' => 'sqlite']);
-    $other->setEventDispatcher($connection->getEventDispatcher());
-    $backend = new ScriptedSimulation($connection);
-
-    schedule([fn () => $other->select('select 1')], $backend);
-
-    expect($backend->log)->not->toContain('executed');
-
-    schedule([fn () => $connection->select('select 1')], $backend);
-
-    expect(array_count_values($backend->log)['executed'])->toBe(1);
-});
-
-it('listens to a connection once however many explorations run on it', function () {
-    $connection = schedulingConnection();
-    $backend = new ScriptedSimulation($connection);
-
-    schedule([fn () => $connection->select('select 1')], $backend);
-    $backend->log = [];
-    schedule([fn () => $connection->select('select 1')], $backend);
-
-    expect(array_count_values($backend->log)['executed'])->toBe(1);
+    expect(trace($step))->toBe(['1 begin', '1 insert', '1 commit']);
 });
 
 it('runs without a simulation, transactions included', function () {
@@ -174,7 +162,7 @@ it('ignores transaction events when no exploration is running', function (string
     expect(fn () => $connection->getEventDispatcher()->dispatch(new $event($connection)))->not->toThrow(Throwable::class);
 })->with([TransactionBeginning::class, TransactionCommitted::class, TransactionRolledBack::class]);
 
-it('keeps going with the other requests after one crashes, and tells the backend where it crashed', function (string $backend) {
+it('keeps going with the other requests after one crashes', function (string $backend) {
     $connection = schedulingConnection();
     $backend = new $backend($connection);
     $request = fn (int $id) => function () use ($connection): void {
@@ -185,8 +173,7 @@ it('keeps going with the other requests after one crashes, and tells the backend
     [, $step] = schedule([$request(1), $request(2)], $backend, new ScriptedRun([-1, 2]), mayCrash: true);
 
     expect(trace($step))->toBe(['1 begin', '2 begin', '1 crash', '2 select'])
-        ->and($step->crashed)->toBeTrue()
-        ->and($backend->log)->toContain('abort 1 '.($backend instanceof ScriptedSimulation ? '1' : '0'));
+        ->and($step->crashed)->toBeTrue();
 })->with([ScriptedBackend::class, ScriptedSimulation::class]);
 
 it('does not mark the step as crashed when no request crashes', function () {
@@ -197,9 +184,8 @@ it('does not mark the step as crashed when no request crashes', function () {
     expect($step->crashed)->toBeFalse();
 });
 
-it('frees the rows a crashed request held', function () {
+it('lets another request take the rows a crashed request held', function () {
     $connection = schedulingConnection();
-    $run = new ScriptedRun([1, -1, 2]);
     $holder = function () use ($connection): void {
         $connection->beginTransaction();
         $connection->select('select * from items where id = ? /*for update*/', [1]);
@@ -210,28 +196,10 @@ it('frees the rows a crashed request held', function () {
         $connection->select('select * from items where id = ? /*for update*/', [1]);
     };
 
-    schedule([$holder, $waiter], new ScriptedSimulation($connection), $run, mayCrash: true);
+    [$failures, $step] = schedule([$holder, $waiter], new ScriptedSimulation($connection), new ScriptedRun([1, -1, 2]), mayCrash: true);
 
-    expect($run->offered)->toBe([[1, 2, -1, -2], [1, -1], [2, -2]]);
-});
-
-it('publishes a write once it is visible and never a read', function () {
-    $connection = schedulingConnection();
-    $isolation = new ScriptedIsolation;
-    $backend = new ScriptedBackend($connection);
-    $published = [];
-    $atCommit = function () use ($isolation, &$published): void {
-        $published[] = $isolation->current;
-    };
-
-    schedule([
-        fn () => $connection->insert('insert into items (id) values (1)'),
-        fn () => $connection->select('select 1'),
-        fn () => $connection->insert('insert into items (id) values (2)'),
-    ], $backend, new ScriptedRun([1, 2, 3]), $isolation, atCommit: $atCommit);
-
-    expect($published)->toBe([null, null])
-        ->and(array_count_values($backend->log)['committed'])->toBe(2);
+    expect($failures)->toBe([])
+        ->and(trace($step))->toBe(['1 begin', '2 begin', '1 select', '1 crash', '2 select']);
 });
 
 it('publishes nothing when no request writes', function () {
@@ -282,21 +250,20 @@ it('publishes a transaction after its commit, not after its last statement', fun
     expect($seen)->toBe([['1 begin', '1 insert', '1 commit']]);
 });
 
-it('undoes from the mark of the transaction that rolled back and commits at the outermost level', function () {
-    $connection = schedulingConnection();
-    $backend = new ScriptedSimulation($connection);
+it('keeps the writes of the outer transaction when only an inner one rolls back', function () {
+    $connection = simulatedConnection();
+    $connection->beginTransaction();
 
-    schedule([function () use ($connection): void {
+    [$failures] = schedule([function () use ($connection): void {
         $connection->beginTransaction();
-        $connection->insert('insert into items (id) values (1)');
+        $connection->insert("insert into items (id, v) values (1, 'outer')");
         $connection->beginTransaction();
-        $connection->insert('insert into items (id) values (2)');
+        $connection->insert("insert into items (id, v) values (2, 'inner')");
         $connection->rollBack();
         $connection->commit();
-    }], $backend, atCommit: fn () => null);
+    }, fn () => $connection->select('select 1')], new SimulatedBackend($connection), atCommit: fn () => null, on: $connection);
 
-    expect(array_values(array_filter($backend->log, fn (string $entry): bool => preg_match('/^(mark|undo|commit \d)/', $entry) === 1)))
-        ->toBe(['mark', 'mark', 'undo 1 2', 'commit 1']);
+    expect($failures)->toBe([])->and(storedItems($connection))->toBe(['1:outer']);
 });
 
 it('tells a backend without simulation about the transactions as well', function () {
@@ -337,66 +304,6 @@ it('does not follow the transactions the exploration opens outside the requests'
     expect(trace($step))->toBe(['1 insert']);
 });
 
-it('commits a transaction the backend says is over even though no commit was reported', function (bool $writes, string $backendClass) {
-    $connection = schedulingConnection();
-    $backend = new $backendClass($connection);
-    $published = 0;
-
-    [, $step] = schedule([function () use ($connection, $backend, $writes): void {
-        $connection->beginTransaction();
-        $connection->statement($writes ? 'insert into items (id) values (1)' : 'select 1');
-        $backend->levels[1] = 0;
-        $connection->select('select 2');
-    }], $backend, atCommit: function () use (&$published): void {
-        $published++;
-    });
-
-    expect(trace($step))->toBe($writes ? ['1 begin', '1 insert', '1 commit', '1 select'] : ['1 begin', '1 select', '1 select'])
-        ->and($published)->toBe($writes ? 1 : 0)
-        ->and(in_array('commit 1', $backend->log, true))->toBe($writes && $backend instanceof ScriptedSimulation);
-})->with([true, false])->with([ScriptedBackend::class, ScriptedSimulation::class]);
-
-it('keeps the outer transaction when the backend says only the inner one is over', function () {
-    $connection = schedulingConnection();
-    $backend = new ScriptedSimulation($connection);
-    $published = 0;
-
-    [, $step] = schedule([function () use ($connection, $backend): void {
-        $connection->beginTransaction();
-        $connection->beginTransaction();
-        $connection->statement('insert into items (id) values (1)');
-        $backend->levels[1] = 1;
-        $connection->select('select 2');
-        $connection->rollBack();
-    }], $backend, atCommit: function () use (&$published): void {
-        $published++;
-    });
-
-    expect(trace($step))->toBe(['1 begin', '1 insert', '1 select', '1 rollback'])
-        ->and($published)->toBe(0)
-        ->and($backend->log)->toContain('undo 1 1');
-});
-
-it('frees the rows of a transaction the backend says is over', function () {
-    $connection = schedulingConnection();
-    $backend = new ScriptedSimulation($connection);
-    $run = new ScriptedRun([1, 2, 1]);
-    $holder = function () use ($connection, $backend): void {
-        $connection->beginTransaction();
-        $connection->select('select * from items where id = ? /*for update*/', [1]);
-        $backend->levels[1] = 0;
-        $connection->select('select 1');
-    };
-    $waiter = function () use ($connection): void {
-        $connection->beginTransaction();
-        $connection->select('select * from items where id = ? /*for update*/', [1]);
-    };
-
-    schedule([$holder, $waiter], $backend, $run);
-
-    expect($run->offered)->toBe([[1, 2], [1, 2], [1]]);
-});
-
 it('treats a statement that commits implicitly as a publication, on MySQL and MariaDB only', function (string $driver, array $expected) {
     $connection = schedulingConnection($driver);
     $published = [];
@@ -421,18 +328,6 @@ it('treats a statement that commits implicitly as a publication, on MySQL and Ma
     'sqlite' => ['sqlite', [['1 begin', '1 insert', '1 other', '1 insert', '1 select', '1 commit']]],
 ]);
 
-it('publishes a statement that commits implicitly once it ran', function () {
-    $connection = schedulingConnection('mysql');
-    $step = new Step('act', []);
-    $published = [];
-
-    (new Scheduler($connection, new ScriptedRun, $step, false, new ScriptedBackend($connection), new ScriptedIsolation, function () use (&$published, $step): void {
-        $published[] = trace($step);
-    }))->run([fn () => $connection->statement('create table extra (id integer)')]);
-
-    expect($published)->toBe([['1 other']]);
-});
-
 it('does not carry the implicit commit of a statement outside a transaction into the next transaction', function () {
     $connection = schedulingConnection('mysql');
     $step = new Step('act', []);
@@ -455,35 +350,34 @@ it('does not carry the implicit commit of a statement outside a transaction into
 it('holds a stalled statement back, without logging it, until another request frees something', function () {
     $connection = schedulingConnection();
     $handle = new stdClass;
-    $run = new ScriptedRun([1, 2, 1]);
     stallingOnce($connection, $handle, 'select 1');
 
-    [, $step] = schedule([fn () => $connection->select('select 1'), fn () => $connection->select('select 2')], new ScriptedBackend($connection), $run, handle: $handle);
+    [, $step] = schedule([fn () => $connection->select('select 1'), fn () => $connection->select('select 2')], new ScriptedBackend($connection), handle: $handle);
 
-    expect($run->offered)->toBe([[1, 2], [2], [1]])
-        ->and(trace($step))->toBe(['2 select', '1 select']);
+    expect(trace($step))->toBe(['2 select', '1 select']);
 });
 
 it('lets the others take the row a stalled statement was waiting for', function () {
     $connection = schedulingConnection();
     $handle = new stdClass;
-    $run = new ScriptedRun([1, 2, 1]);
     stallingOnce($connection, $handle, 'for update');
 
-    schedule([holding($connection, 1), holding($connection, 1)], new ScriptedSimulation($connection), $run, handle: $handle);
+    [$failures, $step] = schedule([holding($connection, 1), holding($connection, 1)], new ScriptedSimulation($connection), new ScriptedRun([1, 2, 1]), handle: $handle);
 
-    expect($run->offered)->toBe([[1, 2], [2], [1]]);
+    expect($failures)->toBe([])->and(trace($step))->toBe(['1 begin', '2 begin', '2 select', '1 select']);
 });
 
 it('publishes a stalled write once it really ran, not when it stalled', function () {
     $connection = schedulingConnection();
     $handle = new stdClass;
-    $backend = new ScriptedBackend($connection);
+    $published = 0;
     stallingOnce($connection, $handle, 'insert');
 
-    schedule([fn () => $connection->insert('insert into items (id) values (1)'), fn () => $connection->select('select 1')], $backend, new ScriptedRun([1, 2, 1]), atCommit: fn () => null, handle: $handle);
+    schedule([fn () => $connection->insert('insert into items (id) values (1)'), fn () => $connection->select('select 1')], new ScriptedBackend($connection), new ScriptedRun([1, 2, 1]), atCommit: function () use (&$published): void {
+        $published++;
+    }, handle: $handle);
 
-    expect(array_count_values($backend->log)['committed'])->toBe(1);
+    expect($published)->toBe(1);
 });
 
 it('refuses to stall a statement that no request sent', function () {
@@ -509,64 +403,19 @@ it('logs a deadlock the database reported for a request and ignores one reported
         ->and($step->queries[1]->sql)->toBe('select victim');
 });
 
-it('lets the database settle a lock conflict when the backend probes, and reports a deadlock when it does not', function (bool $probing) {
-    $connection = schedulingConnection();
-    $backend = new ScriptedBackend($connection);
-    $backend->probing = $probing;
-    $both = fn (int $first, int $second) => function () use ($connection, $first, $second): void {
-        $connection->beginTransaction();
-        $connection->select('select * from items where id = ? /*for update*/', [$first]);
-        $connection->select('select * from items where id = ? /*for update*/', [$second]);
-    };
-    $run = new ScriptedRun([1, 2, 1]);
+it('lets the requests that wait for a held row take it in either order', function () {
+    $orders = array_map(function (int $index): string {
+        $connection = schedulingConnection();
+        [, $step] = schedule([holding($connection, 1, true), holding($connection, 1), holding($connection, 1)], new ScriptedSimulation($connection), new ScriptedRun([1, 1], [$index]));
 
-    $outcome = fn () => schedule([$both(1, 2), $both(2, 1)], $backend, $run);
+        return implode(' ', array_slice(trace($step), 5));
+    }, [0, 1]);
 
-    if ($probing) {
-        $outcome();
-        expect($run->offered)->toBe([[1, 2], [1, 2], [1, 2], [2]]);
-
-        return;
-    }
-
-    expect($outcome)->toThrow(Deadlock::class);
-})->with([true, false]);
-
-it('offers only the requests that can run while another one holds the row, even when the backend probes', function () {
-    $connection = schedulingConnection();
-    $backend = new ScriptedBackend($connection);
-    $backend->probing = true;
-    $run = new ScriptedRun([1, 1, 2]);
-
-    schedule([holding($connection, 1, true), holding($connection, 1)], $backend, $run);
-
-    expect($run->offered)->toBe([[1, 2], [1], [2]]);
-});
-
-it('queues the requests that arrive at a held row, in the order the run chooses', function () {
-    $connection = schedulingConnection();
-    $run = new ScriptedRun([1, 1, 3, 2], [1]);
-
-    [, $step] = schedule([holding($connection, 1, true), holding($connection, 1), holding($connection, 1)], new ScriptedSimulation($connection), $run);
-
-    expect($run->offered)->toBe([[1, 2, 3], [1], [3], [2]])
-        ->and($run->asked)->toBe([['queue', 2]]);
-});
-
-it('leaves the queue to the database when the backend does not simulate it', function () {
-    $connection = schedulingConnection();
-    $run = new ScriptedRun([1, 1, 3, 2]);
-
-    schedule([holding($connection, 1, true), holding($connection, 1), holding($connection, 1)], new ScriptedBackend($connection), $run);
-
-    expect($run->offered)->toBe([[1, 2, 3], [1], [2, 3], [2]])
-        ->and($run->asked)->toBe([]);
+    expect($orders)->toBe(['2 select 3 select', '3 select 2 select']);
 });
 
 it('does not keep the row a request locked outside a transaction', function () {
     $connection = schedulingConnection();
-    $run = new ScriptedRun([1, 1, 2]);
-    $holder = holding($connection, 1, true);
     $autocommit = fn (bool $thenSelect) => function () use ($connection, $thenSelect): void {
         $connection->select('select * from items where id = ? /*for update*/', [1]);
 
@@ -575,87 +424,17 @@ it('does not keep the row a request locked outside a transaction', function () {
         }
     };
 
-    schedule([$holder, $autocommit(true), $autocommit(false)], new ScriptedSimulation($connection), $run);
+    [$failures, $step] = schedule([holding($connection, 1, true), $autocommit(true), $autocommit(false)], new ScriptedSimulation($connection), new ScriptedRun([1, 1, 2]));
 
-    expect($run->offered)->toBe([[1, 2, 3], [1], [2], [2, 3], [3]]);
+    expect($failures)->toBe([])->and(trace($step))->toBe(['1 begin', '1 select', '1 select', '2 select', '2 select', '3 select']);
 });
 
 it('frees the rows of a request that ends inside a transaction', function () {
     $connection = schedulingConnection();
-    $run = new ScriptedRun([1, 2]);
 
-    schedule([holding($connection, 1), holding($connection, 1)], new ScriptedSimulation($connection), $run);
+    [$failures, $step] = schedule([holding($connection, 1), holding($connection, 1)], new ScriptedSimulation($connection), new ScriptedRun([1, 2]));
 
-    expect($run->offered)->toBe([[1, 2], [2]]);
-});
-
-it('offers the requests that commute after the one that cannot be skipped, when the last step changed nothing', function () {
-    $connection = schedulingConnection();
-    $backend = new ScriptedSimulation($connection);
-    $backend->footprints = itemsFootprint();
-    $run = new ScriptedRun([2, 2, 1]);
-    $step = fn () => $connection->select('select 1');
-
-    try {
-        schedule([$step, function () use ($connection): void {
-            $connection->select('select 2');
-            $connection->select('select 3');
-        }], $backend, $run);
-    } catch (Pruned) {
-    }
-
-    expect($run->offered)->toBe([[1, 2], [2, 1], [1]]);
-});
-
-it('keeps the order when the last step changed what the requests share', function () {
-    $connection = schedulingConnection();
-    $backend = new ScriptedSimulation($connection);
-    $backend->footprints = itemsFootprint();
-    $isolation = new ScriptedIsolation;
-    $run = new ScriptedRun([2, 2, 1]);
-
-    try {
-        schedule([fn () => $connection->select('select 1'), function () use ($connection, $isolation): void {
-            $connection->select('select 2');
-            $isolation->shared = 'changed';
-            $connection->select('select 3');
-        }], $backend, $run, $isolation);
-    } catch (Pruned) {
-    }
-
-    expect($run->offered)->toBe([[1, 2], [1, 2], [1]]);
-});
-
-it('prunes a step that another order of the same queries already covers', function () {
-    $connection = schedulingConnection();
-    $backend = new ScriptedSimulation($connection);
-    $backend->footprints = itemsFootprint();
-
-    $explore = function (array $picks, bool $changing = false, bool $reducible = true) use ($connection, $backend) {
-        $isolation = new ScriptedIsolation;
-
-        return schedule([fn () => $connection->select('select 1'), function () use ($connection, $isolation, $changing): void {
-            $connection->select('select 2');
-            $isolation->shared = $changing ? 'changed' : '';
-            $connection->select('select 3');
-        }], $backend, new ScriptedRun($picks, reducible: $reducible), $isolation);
-    };
-
-    expect(fn () => $explore([2, 1]))->toThrow(Pruned::class, 'Another order of the same queries covers this one.')
-        ->and(fn () => $explore([2, 2, 1]))->toThrow(Pruned::class)
-        ->and(fn () => $explore([1, 2, 2]))->not->toThrow(Pruned::class)
-        ->and(fn () => $explore([2, 1], changing: true))->not->toThrow(Pruned::class)
-        ->and(fn () => $explore([2, 1], reducible: false))->not->toThrow(Pruned::class);
-});
-
-it('treats a stalled statement as a step that changed nothing', function () {
-    $connection = schedulingConnection();
-    $backend = new ScriptedSimulation($connection);
-    $backend->footprints = itemsFootprint();
-    $handle = new stdClass;
-    stallingOnce($connection, $handle, 'select 2');
-
-    expect(fn () => schedule([fn () => $connection->select('select 1'), fn () => $connection->select('select 2')], $backend, new ScriptedRun([2, 1]), handle: $handle))->toThrow(Pruned::class);
+    expect($failures)->toBe([])->and(trace($step))->toBe(['1 begin', '2 begin', '1 select', '2 select']);
 });
 
 it('shows a statement the way the developer wrote it', function () {
@@ -695,52 +474,256 @@ it('forgets the statements a stalled statement came after only as far as itself'
     expect(array_map(fn ($query): string => $query->sql, $step->queries))->toBe(['select 1', 'select 3', 'select 2']);
 });
 
-it('does not take a stalled step for one that ran when the others go on', function () {
-    $connection = schedulingConnection();
-    $backend = new ScriptedSimulation($connection);
-    $backend->footprints = itemsFootprint();
-    $handle = new stdClass;
-    stallingOnce($connection, $handle, 'select 1');
-    $run = new ScriptedRun([2, 1, 2, 1]);
-
-    try {
-        schedule([fn () => $connection->select('select 1'), function () use ($connection): void {
-            $connection->select('select 2');
-            $connection->select('select 3');
-        }], $backend, $run, handle: $handle);
-    } catch (Pruned) {
-    }
-
-    expect($run->offered)->toBe([[1, 2], [2, 1], [2], [1]]);
-});
-
-it('keeps the others waiting when the backend level drops for a request that holds no transaction', function () {
-    $connection = schedulingConnection();
-    $backend = new ScriptedSimulation($connection);
-    $handle = new stdClass;
-    stallingOnce($connection, $handle, 'select 3');
-    $run = new ScriptedRun([2, 1, 1]);
-
-    schedule([function () use ($backend, $connection): void {
-        $backend->levels[1] = 2;
-        $connection->select('select 1');
-        $backend->levels[1] = 0;
-        $connection->select('select 2');
-    }, fn () => $connection->select('select 3')], $backend, $run, handle: $handle);
-
-    expect($run->offered)->toBe([[1, 2], [1], [1], [2]]);
-});
-
 it('frees the rows of a transaction when it commits or rolls back, before the request ends', function (string $end) {
     $connection = schedulingConnection();
-    $run = new ScriptedRun([1, 2, 1]);
 
-    schedule([function () use ($connection, $end): void {
+    [$failures, $step] = schedule([function () use ($connection, $end): void {
         $connection->beginTransaction();
         $connection->select('select * from items where id = ? /*for update*/', [1]);
         $connection->{$end}();
         $connection->select('select 1');
-    }, holding($connection, 1)], new ScriptedSimulation($connection), $run);
+    }, holding($connection, 1)], new ScriptedSimulation($connection), new ScriptedRun([1, 2, 1]));
 
-    expect($run->offered)->toBe([[1, 2], [1, 2], [1]]);
+    expect($failures)->toBe([])->and(trace($step))->toBe(['1 begin', '2 begin', '1 select', '1 '.strtolower($end), '2 select', '1 select']);
 })->with(['commit', 'rollBack']);
+
+function swallowTransactions(Connection $connection, int $level): void
+{
+    Closure::bind(function () use ($level): void {
+        $this->transactions = $level;
+    }, $connection, Connection::class)();
+}
+
+/**
+ * @param  list<array{string, int}|Closure>  $first
+ * @param  list<array{string, int}|Closure>  $second
+ * @param  list<int>  $picks
+ */
+function coveredByAnotherOrder(array $first, array $second, array $picks, bool $transactional = false): bool
+{
+    $connection = simulatedConnection();
+    $connection->beginTransaction();
+    $request = fn (array $steps): Closure => function () use ($connection, $steps, $transactional): void {
+        $transactional && $connection->beginTransaction();
+
+        foreach ($steps as $step) {
+            $step instanceof Closure ? $step() : $connection->statement($step[0], [$step[1]]);
+        }
+    };
+
+    try {
+        schedule([$request($first), $request($second)], new SimulatedBackend($connection), new ScriptedRun($picks), new Scope(new Container, [], new SharedState([])), on: $connection);
+    } catch (Pruned) {
+        return true;
+    }
+
+    return false;
+}
+
+it('does not explore the other order of two requests that write different rows, and does when they write the same row', function (string $table, string $column, string $key, int $first, int $second, bool $covered) {
+    $update = "update {$table} set {$column} = 1 where {$key} = ?";
+
+    expect(coveredByAnotherOrder([[$update, $first]], [[$update, $second]], [2, 1]))->toBe($covered);
+})->with([
+    'different rows' => ['items', 'v', 'id', 1, 2, true],
+    'the same row' => ['items', 'v', 'id', 1, 1, false],
+    'a table without a single primary key' => ['pairs', 'b', 'a', 1, 2, false],
+]);
+
+it('explores the other order when a request holds a write the simulator cannot place in a row', function (string $held, bool $covered) {
+    $update = 'update items set v = 1 where id = ?';
+
+    expect(coveredByAnotherOrder([[$held, 1], [$update, 2]], [[$update, 3]], [1, 2, 1], transactional: true))->toBe($covered);
+})->with([
+    'a write on one row' => ['update items set v = 1 where id = ?', true],
+    'a delete' => ['delete from items where id = ?', false],
+]);
+
+it('explores the other order when a statement reads the row another request has written and not committed', function (int $read, bool $covered) {
+    $update = 'update items set v = 1 where id = ?';
+    $select = 'select * from items where id = ?';
+    $change = function (): void {
+        Registry::$count++;
+    };
+
+    try {
+        expect(coveredByAnotherOrder([[$update, 1], [$update, 2]], [[$update, 3], $change, [$select, $read]], [2, 1, 2, 1], transactional: true))->toBe($covered);
+    } finally {
+        Registry::$count = 0;
+    }
+})->with([
+    'the same row' => [1, false],
+    'another row' => [4, true],
+]);
+
+it('explores the other order when the last statement changed what the requests share', function (bool $changing, bool $covered) {
+    $change = function () use ($changing): void {
+        Registry::$count += $changing ? 1 : 0;
+    };
+    $update = 'update items set v = 1 where id = ?';
+
+    try {
+        expect(coveredByAnotherOrder([[$update, 1]], [[$update, 2], $change, [$update, 3]], [2, 1]))->toBe($covered);
+    } finally {
+        Registry::$count = 0;
+    }
+})->with([
+    'nothing changed' => [false, true],
+    'a static changed' => [true, false],
+]);
+
+it('keeps what a request registers away from the others and from the check of a commit', function () {
+    $connection = schedulingConnection();
+    $app = new Container;
+    $seen = [];
+    $checked = [];
+    $request = function (int $id, string $sql) use ($connection, $app, &$seen): Closure {
+        return function () use ($connection, $app, $id, $sql, &$seen): void {
+            $app->instance('flag', $id);
+            $connection->statement($sql);
+            $seen[$id] = $app->make('flag');
+        };
+    };
+
+    schedule([$request(1, 'insert into items (id) values (1)'), $request(2, 'select 1')], new ScriptedBackend($connection), new ScriptedRun([1, 2]), new Scope($app, [], new SharedState([])), atCommit: function () use ($app, &$checked): void {
+        $checked[] = $app->bound('flag');
+    });
+
+    expect($seen)->toBe([1 => 1, 2 => 2])
+        ->and($checked)->toBe([false])
+        ->and($app->bound('flag'))->toBeFalse();
+});
+
+it('shows a request its own uncommitted write after another request has read around it', function () {
+    $connection = simulatedConnection();
+    $connection->beginTransaction();
+    $seen = [];
+    $reader = function () use ($connection, &$seen): void {
+        $seen[1] = $connection->select('select id from items');
+    };
+    $writer = function () use ($connection, &$seen): void {
+        $connection->beginTransaction();
+        $connection->insert("insert into items (id, v) values (1, 'a')");
+        $seen[2] = $connection->select('select id from items');
+    };
+
+    schedule([$reader, $writer], new SimulatedBackend($connection), new ScriptedRun([2, 1, 2]), on: $connection);
+
+    expect($seen[1])->toBe([])->and(array_column($seen[2], 'id'))->toBe([1]);
+});
+
+it('lets a request take a row another one locked outside a transaction', function () {
+    $connection = schedulingConnection();
+    $autocommit = function () use ($connection): void {
+        $connection->select('select * from items where id = ? /*for update*/', [1]);
+        $connection->select('select 1');
+    };
+
+    [$failures, $step] = schedule([$autocommit, holding($connection, 1)], new ScriptedSimulation($connection), new ScriptedRun([1, 2, 1]));
+
+    expect($failures)->toBe([])->and(trace($step))->toBe(['2 begin', '1 select', '2 select', '1 select']);
+});
+
+it('publishes the writes of a transaction the database ended without reporting a commit', function (bool $writes, string $backend, int $ambient) {
+    $connection = schedulingConnection();
+    $published = 0;
+
+    foreach (range(1, $ambient) as $ignored) {
+        $connection->beginTransaction();
+    }
+
+    [, $step] = schedule([function () use ($connection, $writes): void {
+        $connection->beginTransaction();
+        $connection->beginTransaction();
+        $connection->statement($writes ? 'insert into items (id) values (1)' : 'select 1');
+        swallowTransactions($connection, 0);
+        $connection->insert('insert into items (id) values (2)');
+    }], new $backend($connection), atCommit: function () use (&$published): void {
+        $published++;
+    });
+
+    expect(trace($step))->toBe($writes ? ['1 begin', '1 insert', '1 commit', '1 insert'] : ['1 begin', '1 select', '1 insert'])
+        ->and($published)->toBe($writes ? 2 : 1);
+})->with([true, false])->with([ScriptedBackend::class, ScriptedSimulation::class])->with([0, 1]);
+
+it('keeps the outer transaction when the database ended only the inner one', function () {
+    $connection = schedulingConnection();
+    $published = 0;
+
+    [, $step] = schedule([function () use ($connection): void {
+        $connection->beginTransaction();
+        $connection->beginTransaction();
+        $connection->statement('insert into items (id) values (1)');
+        swallowTransactions($connection, 1);
+        $connection->select('select 2');
+        $connection->rollBack();
+    }], new ScriptedSimulation($connection), atCommit: function () use (&$published): void {
+        $published++;
+    });
+
+    expect(trace($step))->toBe(['1 begin', '1 insert', '1 select', '1 rollback'])->and($published)->toBe(0);
+});
+
+it('lets another request take the rows of a transaction the database ended without reporting it', function () {
+    $connection = schedulingConnection();
+    $holder = function () use ($connection): void {
+        $connection->beginTransaction();
+        $connection->select('select * from items where id = ? /*for update*/', [1]);
+        swallowTransactions($connection, 0);
+        $connection->select('select 1');
+    };
+
+    [$failures, $step] = schedule([$holder, holding($connection, 1)], new ScriptedSimulation($connection), new ScriptedRun([1, 2, 1]));
+
+    expect($failures)->toBe([])->and(trace($step))->toBe(['1 begin', '2 begin', '1 select', '2 select', '1 select']);
+});
+
+it('takes back the writes of a crashed request from the transaction it began first, even when the database ended an inner one', function () {
+    $connection = simulatedConnection();
+    $connection->beginTransaction();
+    $request = function () use ($connection): void {
+        $connection->beginTransaction();
+        $connection->insert("insert into items (id, v) values (1, 'outer')");
+        $connection->beginTransaction();
+        $connection->insert("insert into items (id, v) values (2, 'inner')");
+        swallowTransactions($connection, 2);
+        $connection->select('select 1');
+    };
+
+    schedule([$request, fn () => $connection->select('select 2')], new SimulatedBackend($connection), new ScriptedRun([1, 1, -1, 2]), mayCrash: true, on: $connection);
+
+    expect(storedItems($connection))->toBe([]);
+});
+
+it('explores the other order when the only thing in common is a row the other request has not committed', function () {
+    $update = 'update items set v = 1 where id = ?';
+    $change = function (): void {
+        Registry::$count++;
+    };
+
+    try {
+        expect(coveredByAnotherOrder([[$update, 1], [$update, 5]], [[$update, 3], $change, ['select * from items where id = ?', 3]], [2, 1, 2, 1], transactional: true))->toBeTrue();
+    } finally {
+        Registry::$count = 0;
+    }
+});
+
+it('lets the next request take a row a request locked outside a transaction as soon as that statement ran', function () {
+    $connection = schedulingConnection();
+    $autocommit = function () use ($connection): void {
+        $connection->select('select * from items where id = ? /*for update*/', [1]);
+        $connection->select('select 1');
+    };
+
+    [$failures, $step] = schedule([holding($connection, 1, true), $autocommit, holding($connection, 1)], new ScriptedSimulation($connection), new ScriptedRun([1, 1, 2, 3]));
+
+    expect($failures)->toBe([])->and(trace($step))->toBe(['1 begin', '3 begin', '1 select', '1 select', '2 select', '3 select', '2 select']);
+});
+
+it('leaves the order of the requests that wait for a row to the database when the backend does not simulate the queue', function () {
+    $connection = schedulingConnection();
+
+    [$failures, $step] = schedule([holding($connection, 1, true), holding($connection, 1), holding($connection, 1)], new ScriptedBackend($connection), new ScriptedRun([1, 1, 3, 2]));
+
+    expect($failures)->toBe([])->and(trace($step))->toBe(['1 begin', '2 begin', '3 begin', '1 select', '1 select', '3 select', '2 select']);
+});
