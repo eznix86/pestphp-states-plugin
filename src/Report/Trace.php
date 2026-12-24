@@ -109,9 +109,9 @@ final class Trace
 
         $after = $failure->kind === FailureKind::LivenessBroken ? self::loopSummary($failure) : $after;
 
-        $stats = in_array($failure->kind, [FailureKind::CountsUnreachable, FailureKind::Uncovered, FailureKind::Undecided], true) ? sprintf('%d states', $result->states) : ($failure->kind === FailureKind::BugNotFound
+        $stats = in_array($failure->kind, [FailureKind::CountsUnreachable, FailureKind::Uncovered, FailureKind::Undecided], true) ? Stats::count($result->states, 'state') : ($failure->kind === FailureKind::BugNotFound
             ? sprintf('explored %s', Stats::line($result->states, $result->steps, $result->seconds, $result->complete, $result->seed))
-            : sprintf('%s · %d states', $after, $result->states));
+            : sprintf('%s · %s', $after, Stats::count($result->states, 'state')));
 
         return sprintf('%s: %s, %s', $spec->testName, $what, $stats);
     }

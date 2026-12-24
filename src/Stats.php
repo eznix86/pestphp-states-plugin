@@ -34,11 +34,16 @@ final class Stats
     public static function line(int $states, int $steps, float $seconds, bool $complete, ?int $seed = null): string
     {
         if ($seed !== null) {
-            return sprintf('%d walks · %d steps (random, seed %d) · %.2fs', $states, $steps, $seed, $seconds);
+            return sprintf('%s · %s (random, seed %d) · %.2fs', self::count($states, 'walk'), self::count($steps, 'step'), $seed, $seconds);
         }
 
         return $complete
-            ? sprintf('%d states · complete · %.2fs', $states, $seconds)
-            : sprintf('%d states · %d steps (bounded) · %.2fs', $states, $steps, $seconds);
+            ? sprintf('%s · complete · %.2fs', self::count($states, 'state'), $seconds)
+            : sprintf('%s · %s (bounded) · %.2fs', self::count($states, 'state'), self::count($steps, 'step'), $seconds);
+    }
+
+    public static function count(int $count, string $noun): string
+    {
+        return sprintf('%d %s%s', $count, $noun, $count === 1 ? '' : 's');
     }
 }
