@@ -139,9 +139,14 @@ expect(TillScenario::class)
 ```
 
 ```
-toNever broken, after 1 step
+it never overdraws the till: toNever broken, after 1 step · 2 states
+
     TillScenario::start()
     1  withdraw(20)    tills#1.balance: -10  ✗
+
+    tests/Fixtures/Scenario/Docs/TillScenario.php:20
+
+  Rule broken: toNever(fn (State $state) => $state->row(Till::class, 1)->balance < 0)
 ```
 
 Fix for that bug: check before you change state, or roll back.
@@ -151,7 +156,7 @@ Fix for that bug: check before you change state, or roll back.
 Use it when the code calls a gateway, an API or a mailer. List every outcome the real service can give. A thrown outcome is a `new` exception object.
 
 ```php
-expect(CheckoutScenario::class)
+expect(OrderScenario::class)
     ->fake(PaymentGateway::class, fn ($fake) => $fake
         ->shouldReceive('charge')->mayReturn('ok', 'declined', new TimeoutException))
     ->canReceive('pay')->with([100])->once()
@@ -161,13 +166,19 @@ expect(CheckoutScenario::class)
 ```
 
 ```
-toNever broken, after 2 steps
-  1  pay(100)    PaymentGateway::charge → TimeoutException  orders#1.status: 'unknown'
-  2  retry(100)  PaymentGateway::charge → 'ok'              orders#1.status: 'paid'  ✗
-  Hint: PaymentGateway::charge threw TimeoutException, then was called again and succeeded.
+it never calls the gateway twice: toNever broken, after 2 steps · 7 states
+
+    OrderScenario::start()
+    1  pay(100)    PaymentGateway::charge → TimeoutException  orders#1.status: 'unknown'
+    2  retry(100)  PaymentGateway::charge → 'ok'              orders#1.status: 'paid'     ✗
+
+    tests/Fixtures/Scenario/Docs/Pay/PayOrder.php:33
+
+  Rule broken: toNever(fn (State $state) => $state->calls(PaymentGateway::class, 'charge') > 1)
+  Hint: PaymentGateway::charge threw TimeoutException, then was called again and succeeded. Send an idempotency key with each call, or check for an earlier attempt before retrying.
 ```
 
-The fake is bound in the container, so an action that takes the service in its constructor gets the fake. A fake must end with `mayReturn()`, or the test throws "has no outcomes". It must also list every method the code can reach, void ones too (`shouldReceive('send')->mayReturn(null)`). Mistake: leaving `send()` out. Fix: add it, or the call fails as `Received Mailer::send(), but no expectations were specified`. Add the timeout outcome: the bug above only shows when the fake can time out.
+The fake is bound in the container, so an action that takes the service in its constructor gets the fake. A fake must end with `mayReturn()`, or the test throws "has no outcomes". It must also list every method the code can reach, void ones too (`shouldReceive('send')->mayReturn(null)`). Mistake: leaving `send()` out. Fix: add it, or the call fails as `Received Mockery_0_..._Mailer::send(), but no expectations were specified`. Add the timeout outcome: the bug above only shows when the fake can time out.
 
 A rule counts the fake calls with `State`:
 
@@ -180,6 +191,17 @@ $state->calls(PaymentGateway::class, 'charge', returned: TimeoutException::class
 `calls()` throws for a class that is not faked. In a race it counts the calls of requests that have not committed yet. Use it for money that moved: two refunds that both reached the gateway are a bug even when the rows look right. Counting calls separates paths that differ only in how often a fake was called, so the search grows: give the fake few outcomes.
 
 Mistake: `fake(PaymentGateway::class, 'gatewayThatMayFail')` or an array as the second argument throws a `TypeError`. Fix: pass a closure, `fn ($fake) => gatewayThatMayFail($fake)`.
+
+## Notifications
+
+- `database` channel: the notification writes a row to `notifications`. Add `->watching(DatabaseNotification::class)` and read `$state->rows(DatabaseNotification::class)`.
+- Queued (`ShouldQueue`): add `->withQueue()`. The send is a job step named `SendQueuedNotifications`, and the row appears when that step runs. `$state->queue()` shows it before.
+- `mail` channel: a rule cannot see a sent mail. Fake the channel and count its calls with `$state->calls()`. `MailChannel` is `Illuminate\Notifications\Channels\MailChannel`.
+
+```php
+->fake(MailChannel::class, fn ($fake) => $fake->shouldReceive('send')->mayReturn(null))
+->toNever(fn (State $state) => $state->calls(MailChannel::class, 'send') > 1)
+```
 
 ## State that counts: watching, ignoring
 
@@ -253,8 +275,11 @@ It needs two parameters, or it throws. It also checks a refused call that change
 - `toNeverStall(unless:)`: some call is always allowed, except in final states where `unless` is true. Without `unless`, every final state fails:
 
 ```
-toNeverStall: stuck, after 1 step
-    1  cancel()    status: 'cancelled'
+it never gets stuck: toNeverStall: stuck, after 1 step · 5 states
+
+    ParcelScenario::start()
+    1  cancel()    parcels#1.status: 'cancelled'
+
   In this state pay(), ship() and cancel() all throw. The subject cannot move forward.
 ```
 
@@ -299,13 +324,16 @@ Mistake: a test that passes and a rule that never fires. Fix: read the coverage 
 ## Read a failure
 
 ```
-toNever broken, after 2 steps · 5 states
+it never charges twice: toNever broken, after 2 steps · 8 states
 
-  OrderScenario::start()
-  1  pay(100)    PaymentGateway::charge → TimeoutException  orders#1.status: 'unknown', payments#1.amount: 100
-  2  retry(100)  PaymentGateway::charge → 'ok'              orders#1.status: 'paid', payments#2.amount: 100  ✗
+    OrderScenario::start()
+    1  pay(100)    PaymentGateway::charge → TimeoutException  payments: 1, orders#1.status: 'unknown'
+    2  retry(100)  PaymentGateway::charge → 'ok'              payments: 2, orders#1.status: 'paid'     ✗
 
-  app/Actions/PayOrder.php:31
+    tests/Fixtures/Scenario/Docs/Pay/PayOrder.php:33
+
+  Rule broken: toNever(fn (State $state) => $state->rows(Payment::class)->count() > 1)
+  Hint: PaymentGateway::charge threw TimeoutException, then was called again and succeeded. Send an idempotency key with each call, or check for an earlier attempt before retrying.
 ```
 
 - The path is the shortest one that breaks the rule. Read it top to bottom.

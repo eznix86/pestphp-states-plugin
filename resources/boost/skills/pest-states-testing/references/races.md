@@ -11,12 +11,22 @@ expect(ShopScenario::class)
 ```
 
 ```
-toNever broken, after 1 step
-  1  purchase() ×2, running at the same time    stock: 0, purchases: 2  ✗
-     #1  select * from products where products.id = 1 limit 1
-     #2  select * from products where products.id = 1 limit 1
-     #1  update products set stock = 0 where products.id = 1
-     ...
+it sells the last item once: toNever broken, after 1 step · 2 states
+
+    ShopScenario::start()
+    1  purchase() ×2, running at the same time    purchases: 2, products#1.stock: 0  ✗
+       #1  select * from products where products.id = 1 limit 1
+       #1  select * from products where products.id = 1 limit 1
+       #2  select * from products where products.id = 1 limit 1
+       #2  select * from products where products.id = 1 limit 1
+       #1  update products set stock = 0 where products.id = 1
+       #1  insert into purchases (product_id) values (1)
+       #2  update products set stock = 0 where products.id = 1
+       #2  insert into purchases (product_id) values (1)
+
+    tests/Fixtures/Laravel/Product.php:192
+
+  Rule broken: toNever(fn (State $state) => $state->rows(Purchase::class)->count() > 1)
   Hint: Both requests read products, and one wrote it after the other had read, with no lock. Lock the row with ->lockForUpdate() inside DB::transaction().
 ```
 
@@ -35,12 +45,21 @@ expect(OrderScenario::class)
 ```
 
 ```
-toNever broken, after 1 step
-  1  #1 charge() and #2 cancel(), running at the same time    status: 'cancelled', note: 'paid'  ✗
-     #1  select status from orders where orders.id = 1 limit 1
-     #2  select note from orders where orders.id = 1 limit 1
-     #1  update orders set note = 'paid' where orders.id = 1
-     #2  update orders set status = 'cancelled' where orders.id = 1
+it never cancels a paid order: toNever broken, after 1 step · 3 states
+
+    OrderScenario::start()
+    1  #1 charge() and #2 cancel(), running at the same time    orders#1.status: 'cancelled', orders#1.note: 'paid'  ✗
+       #1  select * from orders where orders.id = 1 limit 1
+       #1  select status from orders where orders.id = 1 limit 1
+       #2  select * from orders where orders.id = 1 limit 1
+       #2  select note from orders where orders.id = 1 limit 1
+       #1  update orders set note = 'paid' where orders.id = 1
+       #2  update orders set status = 'cancelled' where orders.id = 1
+
+    tests/Fixtures/Laravel/Order.php:363
+
+  Rule broken: toNever(fn (State $state) => $state->row(Order::class, 1)->status === 'cancelled' && $state->row(Order::class, 1)->note === 'paid')
+  Hint: Both requests read orders, and one wrote it after the other had read, with no lock. Lock the row with ->lockForUpdate() inside DB::transaction().
 ```
 
 `with:` must name a method that has its own `canReceive()`. It takes its values from that call's `with()` lists, and every pair of values is tried. It is one race of two requests, so it does not take a count. `concurrently(with: 'b')` does not use up the limit of `b`: `b` stays a normal step.

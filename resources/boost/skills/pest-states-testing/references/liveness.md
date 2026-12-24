@@ -19,7 +19,13 @@ expect(ParcelScenario::class)
 ```
 
 ```
-toEventually not met, after 0 steps, then it can stop
+it ships or cancels the parcel in the end: toEventually not met, after 0 steps, then it can stop · 5 states
+
+    ParcelScenario::start()
+    then repeats forever:
+      (no step: nothing makes the system move)
+
+  toEventually(fn (State $state) => in_array($state->row(Parcel::class, 1)->status, ['shipped', 'cancelled'], true)) never becomes true on this path.
   Nothing forces the next step, so the system can stop here: add fairly('pay', 'cancel') if the steps are guaranteed to happen.
 ```
 
@@ -51,8 +57,9 @@ Do not make a fairness assumption you cannot defend. `fairly('cancel')` says the
 A liveness rule needs every state. On a run cut by `maxSteps`, or on a `--random` run, it cannot pass:
 
 ```
-toEventually cannot be decided, 1 states
-  maxSteps 1 cut the exploration short, so toEventually(...) cannot be decided. A liveness rule needs every state. Raise maxSteps().
+it ships or cancels the parcel within one step: toEventually cannot be decided, 1 state
+
+  maxSteps 1 cut the exploration short, so toEventually(fn (State $state) => in_array($state->row(Parcel::class, 1)->status, ['shipped', 'cancelled'], true)) cannot be decided. A liveness rule needs every state. Raise maxSteps().
 ```
 
 Fix: cap the calls so every path ends inside `maxSteps`: `->canReceive('retry')->atMost()->times(2)` (or `->once()`). The cap turns "cannot be decided" into a result. Or raise `maxSteps()`, or run without `--random`. A loop found in a cut run is still reported.

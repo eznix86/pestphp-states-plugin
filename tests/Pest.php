@@ -13,5 +13,5 @@ pest()->beforeEach(function (): void {
 })->in('Feature', 'Unit', 'States', 'Laravel');
 
 if (class_exists(TestCase::class)) {
-    pest()->extend(LaravelTestCase::class)->in('Laravel', 'States/Self/CapturedQueueTest.php');
+    pest()->extend(LaravelTestCase::class)->in('Laravel', 'States/Self/CapturedQueueTest.php', 'Fixtures/Suites/DocsOutput.php');
 }

@@ -44,17 +44,16 @@ it('never charges twice', function () {
 ```
 
 ```
-toNever broken, after 2 steps · 5 states
+it never charges twice: toNever broken, after 2 steps · 8 states
 
-  OrderScenario::start()
-  1  pay(100)    PaymentGateway::charge → TimeoutException  orders#1.status: 'unknown', payments#1.amount: 100
-  2  retry(100)  PaymentGateway::charge → 'ok'              orders#1.status: 'paid', payments#2.amount: 100  ✗
+    OrderScenario::start()
+    1  pay(100)    PaymentGateway::charge → TimeoutException  payments: 1, orders#1.status: 'unknown'
+    2  retry(100)  PaymentGateway::charge → 'ok'              payments: 2, orders#1.status: 'paid'     ✗
 
-  app/Actions/PayOrder.php:31
+    tests/Fixtures/Scenario/Docs/Pay/PayOrder.php:33
 
-Rule broken: toNever(fn (State $state) => $state->rows(Payment::class)->count() > 1)
-Hint: PaymentGateway::charge threw TimeoutException, then was called again and succeeded.
-Send an idempotency key with each call, or check for an earlier attempt before retrying.
+  Rule broken: toNever(fn (State $state) => $state->rows(Payment::class)->count() > 1)
+  Hint: PaymentGateway::charge threw TimeoutException, then was called again and succeeded. Send an idempotency key with each call, or check for an earlier attempt before retrying.
 ```
 
 ## Contents
@@ -67,6 +66,7 @@ Send an idempotency key with each call, or check for an earlier attempt before r
 - [Races](#races)
 - [Crashes](#crashes)
 - [Queued jobs](#queued-jobs)
+- [Notifications](#notifications)
 - [Time](#time)
 - [Subjects with a constructor (old style)](#subjects-with-a-constructor-old-style)
 - [Coverage notes](#coverage-notes)
@@ -305,28 +305,29 @@ A system may simply stop, so without help `toEventually()` fails on every test: 
 ```php
 it('serves the waiting client', function () {
     expect(LockScenario::class)
-        ->canReceive('request')->with([0, 1])
-        ->canReceive('grant')->with([0, 1])
-        ->canReceive('release')->with([0, 1])
+        ->canReceive('request')->with([1, 2])
+        ->canReceive('grant')->with([1, 2])
+        ->canReceive('release')->with([1, 2])
         ->mayThrow(NotAllowed::class)
-        ->fairly('request', 'release')
-        ->toEventually(fn (State $state) => $state->row(Client::class, 0)->served_at !== null);
+        ->fairly('request', 'grant', 'release')
+        ->toEventually(fn (State $state) => $state->row(Client::class, 1)->served_at !== null);
 });
 ```
 
 ```
-toEventually not met, after 2 steps, then 3 steps repeat · 21 states
+it serves the waiting client: toEventually not met, after 3 steps, then 3 steps repeat · 18 states
 
-  LockScenario::start()
-  1  request(1)  clients#1.state: 'waiting'
-  2  grant(1)    clients#1.state: 'holding', locks#1.holder: 1
-  then repeats forever:
-  3  release(1)  clients#1.state: 'idle', locks#1.holder: null
-  4  request(1)  clients#1.state: 'waiting'
-  5  grant(1)    clients#1.state: 'holding', locks#1.holder: 1
+    LockScenario::start()
+    1  request(1)    clients#1.state: 'waiting'
+    2  request(2)    clients#2.state: 'waiting'
+    3  grant(2)      clients#2.state: 'holding', clients#2.served_at: '2026-01-01 09:00:00', locks#1.holder: 2
+    then repeats forever:
+    4  release(2)    clients#2.state: 'idle', locks#1.holder: null
+    5  request(2)    clients#2.state: 'waiting'
+    6  grant(2)      clients#2.state: 'holding', locks#1.holder: 2
 
-toEventually(fn (State $state) => $state->row(Client::class, 0)->served_at !== null) never becomes true on this path.
-grant(0) is possible at some steps of this loop but never taken: declare stronglyFairly('grant') if it is guaranteed to happen whenever it keeps being possible.
+  toEventually(fn (State $state) => $state->row(Client::class, 1)->served_at !== null) never becomes true on this path.
+  grant(1) is possible at some steps of this loop but never taken: declare stronglyFairly('grant') if it is guaranteed to happen whenever it keeps being possible.
 ```
 
 The report is a shortest path to a loop. The steps after "then repeats forever:" run again and again, and every `fairly()` and `stronglyFairly()` rule still holds in them. When the fault is only that nothing forces a step, the loop is empty and the message says `add fairly(...) if the steps are guaranteed to happen`.
@@ -359,19 +360,29 @@ Run two requests at the same time. Every order of their queries is tried.
 ```php
 expect(ShopScenario::class)
     ->canReceive('purchase')->concurrently(2)
+    ->mayThrow(OutOfStock::class)
     ->watching(Purchase::class)
     ->toNever(fn (State $state) => $state->rows(Purchase::class)->count() > 1);
 ```
 
 ```
-1  purchase() ×2, running at the same time    stock: 0, purchases: 2  ✗
-   #1  select * from products where products.id = 1
-   #2  select * from products where products.id = 1
-   #1  update products set stock = 0 where products.id = 1
-   #2  update products set stock = 0 where products.id = 1
+it sells the last item once: toNever broken, after 1 step · 2 states
 
-Hint: Both requests read products, and one wrote it after the other had read, with no lock.
-Lock the row with ->lockForUpdate() inside DB::transaction().
+    ShopScenario::start()
+    1  purchase() ×2, running at the same time    purchases: 2, products#1.stock: 0  ✗
+       #1  select * from products where products.id = 1 limit 1
+       #1  select * from products where products.id = 1 limit 1
+       #2  select * from products where products.id = 1 limit 1
+       #2  select * from products where products.id = 1 limit 1
+       #1  update products set stock = 0 where products.id = 1
+       #1  insert into purchases (product_id) values (1)
+       #2  update products set stock = 0 where products.id = 1
+       #2  insert into purchases (product_id) values (1)
+
+    tests/Fixtures/Laravel/Product.php:192
+
+  Rule broken: toNever(fn (State $state) => $state->rows(Purchase::class)->count() > 1)
+  Hint: Both requests read products, and one wrote it after the other had read, with no lock. Lock the row with ->lockForUpdate() inside DB::transaction().
 ```
 
 To race two different calls, name the other one with `with:`. It needs its own `canReceive()`, and every pair of values from the two `with()` lists is tried.
@@ -426,6 +437,17 @@ Dispatched jobs do not run at once. Each one becomes a step that can run later, 
 
 Delays, `afterCommit`, closure jobs, chains, retries (`$tries`) and `failed()` are all supported. A job that throws is retried as a later step up to its `$tries`, then `failed()` runs. `release($delay)`, `fail()`, `delete()` and `attempts()` work as in a Laravel worker: a released job runs again as a later step after its delay, and `failed()` runs when the releases pass `$tries`. A job with no `$tries` and no `failed()` follows the normal rules: listed in `mayThrow()` it is refused, otherwise it is a failure. Laravel only.
 
+## Notifications
+
+A notification on the `database` channel writes a row to `notifications`. Watch `DatabaseNotification` and read the rows with `$state->rows()`. With `withQueue()`, a `ShouldQueue` notification is a job step named `SendQueuedNotifications`, and its row appears when that step runs.
+
+A rule cannot see a sent mail. Fake the mail channel and count its calls:
+
+```php
+->fake(MailChannel::class, fn ($fake) => $fake->shouldReceive('send')->mayReturn(null))
+->toNever(fn (State $state) => $state->calls(MailChannel::class, 'send') > 1)
+```
+
 ## Time
 
 ```php
@@ -472,10 +494,10 @@ An old-style subject keeps the same states as before: fake call counts are not p
 After the run, Pest States lists what a passing test never used:
 
 ```
-Coverage notes:
-  it never charges twice
-    ⚠ Calls never allowed, always refused: cancel()
-    ⚠ Fake outcomes never reached: PaymentGateway::charge → TimeoutException
+  Coverage notes:
+  it never ships a parcel that was not listed
+    ⚠ Calls never allowed, always refused: ship()
+    ⚠ Fake outcomes never reached: PaymentGateway::charge → 'ok'
 ```
 
 - A call is never allowed when every try ends in a refusal.
@@ -539,8 +561,8 @@ From the command line:
 A passing test shows the size of its exploration:
 
 ```
-✓ it never charges twice  312 states · complete · 0.84s
-✓ it never charges twice  312 states · 6 steps (bounded) · 0.84s
+✓ it never ships an unpaid parcel 5 states · complete · 0.02s                                                  0.09s
+✓ it never ships an unpaid parcel within two steps 3 states · 2 steps (bounded) · 0.01s                        0.01s
 ```
 
 `complete` means every state the listed calls and values can reach was reached and checked. It stays `complete` with a higher `--steps`. `bounded` means `maxSteps` cut the search: raise `--steps` to look further.

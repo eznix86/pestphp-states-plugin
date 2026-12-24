@@ -22,6 +22,8 @@ final class Support
 
     public const string DEAD_VALUE = 'tests/Fixtures/Suites/DeadValue.php';
 
+    public const string DOCS_OUTPUT = 'tests/Fixtures/Suites/DocsOutput.php';
+
     private const array WORKER_VARIABLES = ['PARATEST', 'TEST_TOKEN', 'UNIQUE_TEST_TOKEN'];
 
     public static function isolate(): void
