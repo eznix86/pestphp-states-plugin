@@ -15,6 +15,11 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\Jobs\FakeJob;
 use Illuminate\Queue\ManuallyFailedException;
 use Illuminate\Queue\MaxAttemptsExceededException;
+use Illuminate\Support\Carbon;
+
+beforeEach(fn () => Carbon::setTestNow(Carbon::parse('2026-01-01 09:00:00')));
+
+afterEach(fn () => Carbon::setTestNow());
 
 function runJob(object|string $job, mixed $data = null, int $attempts = 0): array
 {
