@@ -46,5 +46,10 @@ interface Store
      */
     public function unwatchedWrites(): array;
 
+    /**
+     * @return array{file: string, line: int}|null
+     */
+    public function lastWrite(): ?array;
+
     public function stop(): void;
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Eznix86\PestStates\Store;
 
 use Closure;
+use Eznix86\PestStates\Calls;
 use Eznix86\PestStates\Clock;
 use Eznix86\PestStates\Database\Counters;
 use Eznix86\PestStates\Database\Identities;
@@ -17,8 +18,10 @@ use Eznix86\PestStates\Database\Writes;
 use Eznix86\PestStates\Laravel;
 use Eznix86\PestStates\Queue\CapturedQueue;
 use Eznix86\PestStates\Queue\JobRunner;
+use Eznix86\PestStates\Result\FakeCall;
 use Eznix86\PestStates\Result\Step;
 use Eznix86\PestStates\Run;
+use Eznix86\PestStates\Spec\FakeSpec;
 use Eznix86\PestStates\Spec\Spec;
 use Eznix86\PestStates\State;
 use Eznix86\PestStates\Support\MethodCall;
@@ -146,6 +149,7 @@ final class DatabaseStore implements Store
 
     private function perform(Step $step, ?Closure $atCommit): void
     {
+        $this->called->forgetSite();
         $this->clock?->apply($step);
         $scope = $this->ambient->scope();
         $requests = array_map(fn (int $id): Closure => $this->request($step, $scope, $id), range(1, $step->times));
@@ -183,12 +187,27 @@ final class DatabaseStore implements Store
 
     public function state(): State
     {
-        return new State($this->tables->names, $this->tables->raw(...));
+        return new State($this->tables->names, $this->tables->raw(...), $this->calls(), $this->queueView(), $this->clockView());
     }
 
     public function frozenState(): State
     {
-        return State::frozen($this->tables->names, $this->tables->raw(...));
+        return State::frozen($this->tables->names, $this->tables->raw(...), $this->calls(), $this->queueView(), $this->clockView());
+    }
+
+    private function calls(): Calls
+    {
+        return new Calls(array_map(fn (FakeSpec $fake): string => $fake->class, $this->spec->fakes), $this->run->history(...));
+    }
+
+    private function queueView(): ?Closure
+    {
+        return $this->spec->queue ? $this->jobs(...) : null;
+    }
+
+    private function clockView(): ?Closure
+    {
+        return $this->clock instanceof Clock ? $this->clock->now(...) : null;
     }
 
     public function copy(): ?object
@@ -204,11 +223,23 @@ final class DatabaseStore implements Store
     public function fingerprint(): string
     {
         $queue = $this->queue->queue();
-        $tables = $this->tables->fingerprint();
+        $tables = $this->tables->fingerprint().$this->callCounts(); // @pest-mutate-ignore: ConcatSwitchSides
         $subject = $this->subjects->model() instanceof Model ? '' : $this->snapshot->fingerprint($this->subjects->service());
         $jobs = $queue instanceof CapturedQueue ? $this->snapshot->fingerprint((object) ['jobs' => $queue->jobs()]) : '';
 
         return md5($tables.$subject.$jobs.($this->clock?->fingerprint() ?? '').$this->ambient->fingerprint());
+    }
+
+    private function callCounts(): string
+    {
+        if (! $this->subjects->isScenario()) {
+            return ''; // @pest-mutate-ignore: EmptyStringToNotEmpty
+        }
+
+        $counts = array_count_values(array_map(fn (FakeCall $call): string => serialize([$call->class, $call->method, $call->outcomeKey()]), $this->run->history()));
+        ksort($counts);
+
+        return serialize($counts);
     }
 
     public function snapshot(): array
@@ -220,6 +251,11 @@ final class DatabaseStore implements Store
         $jobs = $queue instanceof CapturedQueue ? ['queue' => '['.implode(', ', array_map(fn (array $job): string => preg_replace('/^job /', '', $job['label']) ?? $job['label'], $queue->pending())).']'] : [];
 
         return $own + $jobs + $this->tables->cells($this->snapshot, $model?->getTable());
+    }
+
+    public function lastWrite(): ?array
+    {
+        return $this->subjects->isScenario() ? $this->called->site() : null;
     }
 
     public function stop(): void

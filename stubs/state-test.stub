@@ -2,10 +2,22 @@
 
 declare(strict_types=1);
 
+use Eznix86\PestStates\Scenario;
+use Eznix86\PestStates\State;
 use {{ class }};
 
+final class {{ subject }}Scenario implements Scenario
+{
+    public function start(): void {}
+
+    public function method({{ subject }} $action): void
+    {
+        $action->handle();
+    }
+}
+
 it('never ends in a bad state', function () {
-    expect({{ subject }}::class)
+    expect({{ subject }}Scenario::class)
         ->canReceive('method')
-        ->toNever(fn ({{ subject }} $subject) => throw new LogicException('Write the rule that must never be true.'));
+        ->toNever(fn (State $state) => throw new LogicException('Write the rule that must never be true.'));
 });

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Eznix86\PestStates\Database;
 
 use Closure;
+use Eznix86\PestStates\Location;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Events\QueryExecuted;
 
@@ -14,6 +15,11 @@ final class Writes
      * @var array<string, true>
      */
     private array $tables = [];
+
+    /**
+     * @var array{file: string, line: int}|null
+     */
+    private ?array $site = null;
 
     private bool $listening = false;
 
@@ -33,6 +39,7 @@ final class Writes
 
             if ($this->recording && $statement->type->writes() && $statement->table !== null) {
                 $this->tables[$statement->table] = true; // @pest-mutate-ignore: TrueToFalse
+                $this->site = Location::callerFrame();
             }
         });
     }
@@ -55,6 +62,19 @@ final class Writes
     public function tables(): array
     {
         return array_keys($this->tables);
+    }
+
+    /**
+     * @return array{file: string, line: int}|null
+     */
+    public function site(): ?array
+    {
+        return $this->site;
+    }
+
+    public function forgetSite(): void
+    {
+        $this->site = null;
     }
 
     public function forget(): void

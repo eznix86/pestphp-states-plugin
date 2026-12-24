@@ -3,11 +3,11 @@
 Use `concurrently(n)` for code that two requests can run together (stock, balance, a number sequence).
 
 ```php
-expect(Product::factory()->stocked(1))
+expect(ShopScenario::class)
     ->canReceive('purchase')->concurrently(2)
     ->mayThrow(OutOfStock::class)
     ->watching(Purchase::class)
-    ->toNever(fn (Product $p) => $p->purchases()->count() > 1);
+    ->toNever(fn (State $state) => $state->rows(Purchase::class)->count() > 1);
 ```
 
 ```
@@ -27,11 +27,11 @@ After the fix (`DB::transaction(fn () => Product::query()->lockForUpdate()->find
 Use `concurrently(with: 'b')` when two different actions touch the same rows: charge against cancel, renew against cancel.
 
 ```php
-expect(Order::factory()->pending())
+expect(OrderScenario::class)
     ->canReceive('charge')->concurrently(with: 'cancel')
     ->canReceive('cancel')
     ->mayThrow(NotAllowed::class)
-    ->toNever(fn (Order $o) => $o->status === 'cancelled' && $o->note === 'paid');
+    ->toNever(fn (State $state) => $state->row(Order::class, 1)->status === 'cancelled' && $state->row(Order::class, 1)->note === 'paid');
 ```
 
 ```
@@ -55,9 +55,9 @@ What is checked:
 So two writes outside a transaction can fail a rule that one transaction passes:
 
 ```php
-expect(Order::factory()->pending())
+expect(OrderScenario::class)
     ->canReceive('shipThenMarkPaid')->concurrently(2)->once()
-    ->toNever(fn (Order $o) => $o->status === 'shipped' && $o->note !== 'paid');
+    ->toNever(fn (State $state) => $state->row(Order::class, 1)->status === 'shipped' && $state->row(Order::class, 1)->note !== 'paid');
 ```
 
 This fails when `shipThenMarkPaid()` writes `status`, then `note`, as two autocommit updates. The fix is to write both in one `DB::transaction()`. The test then passes.
@@ -69,23 +69,26 @@ Pick the rule by when the broken state matters:
 
 ```php
 ->canReceive('shipThenMarkPaid')->concurrently(2)->once()
-->toEndUp(fn (Order $o) => $o->status !== 'shipped' || $o->note === 'paid');
+->toEndUp(fn (State $state) => $state->row(Order::class, 1)->status !== 'shipped' || $state->row(Order::class, 1)->note === 'paid');
 ```
 
-The same test with `toNever` fails between the two writes. A rule on a wrapper in a race must call a getter that reads the database: each request has its own copy of the wrapper, so its public properties do not show what the other request wrote.
+The same test with `toNever` fails between the two writes. A `State` rule reads the committed rows, so it needs no getter.
 
-Each request gets its own copy of the subject and its own container singletons. Only the database, the fakes and static properties are shared.
+Each request has its own container singletons and runs your call method on its own. `start()` runs once, before the race, so every request works on the same rows. Only the database, the fakes and static properties are shared.
 
-The constructor runs again for every request. Mistake: a constructor that creates a row, so each request works on its own row and never touches the same one: the test passes and proves nothing. Fix: find or reuse the row.
+## Count the calls of a race
+
+`$state->calls()` counts the fake calls of every request, including requests that have not committed yet. Use it when the money moved even though the rows look right. Two refunds that both reach the gateway are a bug even when the second write overwrote the first:
 
 ```php
-public function __construct()
-{
-    $this->order = Order::query()->firstOrCreate(['id' => 1], ['status' => 'pending']);
-}
+expect(OrderScenario::class)
+    ->fake(PaymentGateway::class, fn ($fake) => $fake->shouldReceive('refund')->mayReturn(null))
+    ->canReceive('refund')->with([3_000, 5_000])->concurrently(2)
+    ->mayThrow(InvalidTransition::class, RefundExceedsPayment::class)
+    ->toNever(fn (State $state) => $state->calls(PaymentGateway::class, 'refund') > 1);
 ```
 
-Both requests now pay order 1, and a missing lock fails the rule.
+Without `lockForUpdate()` in the action, both requests read the order before either writes it, both call the gateway, and the rule fails with the query trace. With the lock, the second request waits, sees the refund and is refused.
 
 ## What the simulated backend refuses
 

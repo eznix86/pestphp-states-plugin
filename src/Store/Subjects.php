@@ -64,6 +64,11 @@ final class Subjects
         }
     }
 
+    public function isScenario(): bool
+    {
+        return $this->service instanceof Scenario;
+    }
+
     public function model(): ?Model
     {
         return $this->model;

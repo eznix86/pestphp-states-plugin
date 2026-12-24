@@ -230,3 +230,13 @@ it('ends a job that deletes itself without a retry or failed()', function () {
         ->not->toContain('attempt 2')
         ->not->toContain('!');
 });
+
+it('gives the moment the clock reached', function () {
+    $clock = new Clock;
+    $later = Carbon::now()->addHour()->startOfSecond();
+    $clock->advance($later->copy(), new Step('job', []));
+    $now = $clock->now();
+    $clock->restore();
+
+    expect($now->equalTo($later))->toBeTrue()->and(Carbon::hasTestNow())->toBeFalse();
+});

@@ -7,8 +7,31 @@
 Pest States runs your real code in every order of calls, every outcome of an outside service, every race between requests and every crash. When a rule breaks, it shows you the shortest path to the bug.
 
 ```php
+final class OrderScenario implements Scenario
+{
+    public function start(): void
+    {
+        Order::factory()->create(['id' => 1]);
+    }
+
+    public function pay(PayOrder $action, int $amount): void
+    {
+        $action->handle(Order::findOrFail(1), $amount);
+    }
+
+    public function retry(PayOrder $action, int $amount): void
+    {
+        $action->handle(Order::findOrFail(1), $amount);
+    }
+
+    public function cancel(CancelOrder $action): void
+    {
+        $action->handle(Order::findOrFail(1));
+    }
+}
+
 it('never charges twice', function () {
-    expect(Order::factory()->pending())
+    expect(OrderScenario::class)
         ->fake(PaymentGateway::class, fn ($fake) => $fake
             ->shouldReceive('charge')->mayReturn('ok', 'declined', new TimeoutException))
         ->canReceive('pay')->with([100])->once()
@@ -16,20 +39,20 @@ it('never charges twice', function () {
         ->canReceive('cancel')
         ->mayThrow(NotAllowed::class)
         ->watching(Payment::class)
-        ->toNever(fn (Order $order) => $order->payments()->count() > 1);
+        ->toNever(fn (State $state) => $state->rows(Payment::class)->count() > 1);
 });
 ```
 
 ```
 toNever broken, after 2 steps · 5 states
 
-  new Order
-  1  pay(100)    PaymentGateway::charge → TimeoutException  status: 'unknown', payments: 1
-  2  retry(100)  PaymentGateway::charge → 'ok'              status: 'paid', payments: 2  ✗
+  OrderScenario::start()
+  1  pay(100)    PaymentGateway::charge → TimeoutException  orders#1.status: 'unknown', payments#1.amount: 100
+  2  retry(100)  PaymentGateway::charge → 'ok'              orders#1.status: 'paid', payments#2.amount: 100  ✗
 
-  app/Models/Order.php:58
+  app/Actions/PayOrder.php:31
 
-Rule broken: toNever(fn (Order $order) => $order->payments()->count() > 1)
+Rule broken: toNever(fn (State $state) => $state->rows(Payment::class)->count() > 1)
 Hint: PaymentGateway::charge threw TimeoutException, then was called again and succeeded.
 Send an idempotency key with each call, or check for an earlier attempt before retrying.
 ```
@@ -45,6 +68,7 @@ Send an idempotency key with each call, or check for an earlier attempt before r
 - [Crashes](#crashes)
 - [Queued jobs](#queued-jobs)
 - [Time](#time)
+- [Subjects with a constructor (old style)](#subjects-with-a-constructor-old-style)
 - [Coverage notes](#coverage-notes)
 - [Large models](#large-models)
 - [Mutation testing](#mutation-testing)
@@ -109,16 +133,37 @@ A state test has three parts: **what** to explore, **which calls** it may make, 
 
 ### What to explore
 
+Write a scenario: a class with a `start()` method that makes the rows, and one method per call. It implements `Scenario`.
+
 ```php
-expect(Wallet::class)                          // built from the class (from the container under Laravel)
-expect(Wallet::class)->with(currency: 'MUR')   // with constructor arguments
-expect(new Wallet(limit: 20))                  // from an instance
-expect(Order::factory()->pending())            // from an Eloquent factory
+final class OrderScenario implements Scenario
+{
+    public function start(): void
+    {
+        Order::factory()->create(['id' => 1]);
+    }
+
+    public function charge(ChargeOrder $action): void
+    {
+        $action->handle(Order::findOrFail(1));
+    }
+
+    public function refund(RefundOrder $action, int $cents): void
+    {
+        $action->handle(Order::findOrFail(1), new Money($cents));
+    }
+}
+
+expect(OrderScenario::class)
 ```
 
-Every path starts again from this starting state.
+Your actions and services work as they are. Inject the action as a parameter of the call method. The container builds the leading parameters, and `with()` gives the last ones (`$cents` above). A scenario has no constructor, no getters and no copy of your logic: it only calls your code.
 
-`pending()` is a state you define on your own factory. A plain `Order::factory()` works too.
+`start()` runs once on every path, before the first call. It takes no arguments and it is not a call you can list. It does not run again for the requests of a race. A scenario needs Laravel and a database.
+
+Every path starts again from the rows `start()` wrote. The tables `start()` writes to are watched without `watching()`.
+
+Rules read the rows through `State`, see [Rules](#rules). A subject with a constructor, a plain PHP class or a factory still works, see [Subjects with a constructor (old style)](#subjects-with-a-constructor-old-style).
 
 ### Which calls
 
@@ -130,6 +175,8 @@ Every path starts again from this starting state.
 ->canReceive('cancel')->atMost()->times(3)               // 0 to 3 times
 ```
 
+Call `with()` after `canReceive()`. On a scenario, it fills the last parameters of the call method.
+
 A call that throws an exception you list with `mayThrow()` is refused: the path stops, and it is not a bug. Any other exception fails the test.
 
 ```php
@@ -138,46 +185,65 @@ A call that throws an exception you list with `mayThrow()` is refused: the path 
 
 ### Which state counts
 
-For Eloquent subjects, the subject's table is the state. Add other tables, and leave out columns that do not matter:
+The tables `start()` writes to are the state. Add the other tables a rule reads, and leave out columns that do not matter:
 
 ```php
 ->watching(Payment::class, Shipment::class)
 ->ignoring('note', 'last_seen_at')
 ```
 
+A table that a call writes to but that is not watched is listed in the coverage notes.
+
 ## Rules
 
-When a rule breaks, the failure prints the shortest path to the break.
+A rule takes a `State`. It reads the rows of the watched tables and the fake calls. When a rule breaks, the failure prints the shortest path to the break.
 
 ```php
 // must never happen
-->toNever(fn (Order $o) => $o->payments()->count() > 1)
+->toNever(fn (State $state) => $state->rows(Payment::class)->count() > 1)
 
-// with two parameters, compares each step with the one before
-->toNever(fn (Order $before, Order $after) => $after->total < $before->total)
+// one row by its key
+->toNever(fn (State $state) => $state->row(Order::class, 1)->refunded_cents > $state->row(Order::class, 1)->amount_cents)
 
-// must be true on every step, given the subject before and after it
-->onEveryStep(fn (Order $before, Order $after) => $before->status !== 'shipped' || $after->status === 'shipped')
+// with two State parameters, compares each step with the one before
+->toNever(fn (State $before, State $after) => $after->row(Order::class, 1)->total < $before->row(Order::class, 1)->total)
+
+// must be true on every step, given the state before and after it
+->onEveryStep(fn (State $before, State $after) => $before->row(Order::class, 1)->status !== 'shipped' || $after->row(Order::class, 1)->status === 'shipped')
 
 // must be true at the end of every path
-->toEndUp(fn (Order $o) => $o->isPaid() || $o->isCancelled())
+->toEndUp(fn (State $state) => in_array($state->row(Order::class, 1)->status, ['paid', 'cancelled'], true))
 
 // once this is true, that must follow
-->whenever(fn (Order $o) => $o->isPaid())->toEndUp(fn (Order $o) => $o->isShipped())
+->whenever(fn (State $state) => $state->row(Order::class, 1)->status === 'paid')->toEndUp(fn (State $state) => $state->row(Order::class, 1)->shipped_at !== null)
 
 // there is always a call that is allowed, except in a final state
-->toNeverStall(unless: fn (Order $o) => $o->isCancelled())
+->toNeverStall(unless: fn (State $state) => $state->row(Order::class, 1)->status === 'cancelled')
 
 // the bug must exist (for regression tests and teaching)
-->not->toNever(fn (Wallet $w) => $w->balance() < 0)
+->not->toNever(fn (State $state) => $state->row(Wallet::class, 1)->balance < 0)
 ```
+
+`row($model, $id)` returns the model or `null`. `rows($model)` returns a collection. Both return real models of the class you pass, so your editor and PHPStan know the properties. A model is read from the database when a rule first asks for it, and it cannot lazy load a relation: watch the table and read it with `rows()`. A model that is not watched throws and says to add `watching()`.
+
+`State` also gives:
+
+```php
+$state->calls(PaymentGateway::class, 'refund')                         // how often the fake was called
+$state->calls(PaymentGateway::class, 'charge', returned: 'declined')   // calls that returned this outcome
+$state->calls(PaymentGateway::class, 'charge', returned: TimeoutException::class)  // calls that threw it
+$state->queue()                                                        // jobs not run yet, needs withQueue()
+$state->now()                                                          // the explored clock, needs atTimes() or withQueue()
+```
+
+`calls()` counts every call so far on the path, including calls of requests in a race that have not committed yet: the money moved. It throws for a class you did not fake. Counting calls makes two paths that differ only in how often a fake was called two separate states, so the search grows.
 
 The examples use an order that goes pending, then paid, then shipped.
 
 | Method | What it means | Fails when | Example |
 |--------|---------------|------------|---------|
 | `toNever(c)` | `c` is never true, on any path. | A path reaches a state where `c` is true. | An order is never shipped before it is paid. |
-| `onEveryStep(c)` | `c` gets the subject before and after each call, and is true for every call. | A call makes `c` false. The trace marks that step. | An order never goes back from shipped. |
+| `onEveryStep(c)` | `c` gets the state before and after each call, and is true for every call. | A call makes `c` false. The trace marks that step. | An order never goes back from shipped. |
 | `toEndUp(c)` | Every path that stops ends with `c` true. | A path stops with `c` false. | Every order ends paid or cancelled. |
 | `whenever(p)->toEndUp(q)` | Once `p` is true, every path that stops ends with `q` true. | A path reaches `p`, then stops with `q` false. | A paid order ends shipped. |
 | `toNeverStall(unless: c)` | There is always a next call, except where `c` is true. | A path reaches a state with no allowed call, and `c` is false. | Only a cancelled order may have nothing left to do. |
@@ -193,13 +259,13 @@ Liveness rules need a complete run. On a bounded run they fail and say why.
 
 You can chain several rules. They are all checked in one exploration.
 
-`onEveryStep` checks a call that throws an exception from `mayThrow()` too, when the call changed the subject. On an Eloquent subject, `$before` holds the row's columns. Reading a relation on `$before` throws, so read relations through `$after` only.
-
-`$before` and `$after` are never `null`, except on an Eloquent subject whose row a call deletes. `$after` is then `null` for that step, and `$before` is `null` for the steps after it. Type them as `?Order` only when a call can delete the row, such as in a rule that a paid order is never deleted:
+`onEveryStep` checks a call that throws an exception from `mayThrow()` too, when the call changed the state. `$before` is a copy taken before the call, so it does not change when the call writes. A row a call deletes is `null` in `$after`: use `row()?->status` in a rule about deletion.
 
 ```php
-->onEveryStep(fn (?Order $before, ?Order $after) => $before?->status !== 'paid' || $after !== null)
+->onEveryStep(fn (State $before, State $after) => $before->row(Order::class, 1)?->status !== 'paid' || $after->row(Order::class, 1) !== null)
 ```
+
+When a rule breaks, the failure names the app line that made the last write of the failing step. When the step wrote nothing, it names the fake call. Otherwise it names the scenario method.
 
 A path ends when no call is allowed, or when `maxSteps` cuts it in a new state. A path that returns to a state already seen is not an end.
 
@@ -211,16 +277,16 @@ The table in [Rules](#rules) explains each liveness rule and each fairness call.
 
 ```php
 // the condition becomes true at some point on every path
-->toEventually(fn (Order $o) => $o->isPaid())
+->toEventually(fn (State $state) => $state->row(Order::class, 1)->status === 'paid')
 
 // once the first is true, the second becomes true then or later
-->whenever(fn (Order $o) => $o->isPlaced())->toEventually(fn (Order $o) => $o->isPaid())
+->whenever(fn (State $state) => $state->row(Order::class, 1)->status === 'placed')->toEventually(fn (State $state) => $state->row(Order::class, 1)->status === 'paid')
 
 // the condition keeps coming back, whatever happens
-->toAlwaysEventually(fn (Lock $l) => $l->isFree())
+->toAlwaysEventually(fn (State $state) => $state->row(Lock::class, 1)->holder === null)
 
 // the condition becomes true and then stays true
-->toEventuallyAlways(fn (Job $j) => $j->isFinished())
+->toEventuallyAlways(fn (State $state) => $state->row(Job::class, 1)->finished_at !== null)
 ```
 
 `toEndUp()` looks at the last state of paths that stop. `toEventually()` also looks at paths that never stop, so it finds loops. Use `toEndUp()` for the end state, and `toEventually()` for "this must happen".
@@ -238,29 +304,28 @@ A system may simply stop, so without help `toEventually()` fails on every test: 
 
 ```php
 it('serves the waiting client', function () {
-    expect(QueueLock::class)
-        ->with(fifo: false)
+    expect(LockScenario::class)
         ->canReceive('request')->with([0, 1])
         ->canReceive('grant')->with([0, 1])
         ->canReceive('release')->with([0, 1])
         ->mayThrow(NotAllowed::class)
         ->fairly('request', 'release')
-        ->toEventually(fn (QueueLock $l) => $l->served(0));
+        ->toEventually(fn (State $state) => $state->row(Client::class, 0)->served_at !== null);
 });
 ```
 
 ```
 toEventually not met, after 2 steps, then 3 steps repeat · 21 states
 
-  new QueueLock(fifo: false)
-  1  request(1)  state: ['waiting', 'waiting'], queue: [0, 1]
-  2  grant(1)    state: ['waiting', 'holding'], served: [false, true], queue: [0], holder: 1
+  LockScenario::start()
+  1  request(1)  clients#1.state: 'waiting'
+  2  grant(1)    clients#1.state: 'holding', locks#1.holder: 1
   then repeats forever:
-  3  release(1)  state: ['waiting', 'idle'], holder: null
-  4  request(1)  state: ['waiting', 'waiting'], queue: [0, 1]
-  5  grant(1)    state: ['waiting', 'holding'], queue: [0], holder: 1
+  3  release(1)  clients#1.state: 'idle', locks#1.holder: null
+  4  request(1)  clients#1.state: 'waiting'
+  5  grant(1)    clients#1.state: 'holding', locks#1.holder: 1
 
-toEventually(fn (QueueLock $l) => $l->served(0)) never becomes true on this path.
+toEventually(fn (State $state) => $state->row(Client::class, 0)->served_at !== null) never becomes true on this path.
 grant(0) is possible at some steps of this loop but never taken: declare stronglyFairly('grant') if it is guaranteed to happen whenever it keeps being possible.
 ```
 
@@ -279,25 +344,23 @@ Fake a service and list its possible outcomes. Each outcome is explored.
     ->shouldReceive('charge')->mayReturn('ok', 'declined', new TimeoutException))
 ```
 
-Under Laravel the fake is bound in the container, so your code gets it wherever it resolves the service.
-
-To stub a helper on the subject itself, such as an exchange rate:
+The fake is bound in the container, so your code gets it wherever it resolves the service, and an action that takes the service in its constructor gets the fake. A rule counts the calls with `$state->calls()`:
 
 ```php
-expect(Invoice::class)
-    ->shouldReceive('fetchRate')->mayReturn(1.0, 1.2)
-    ->canReceive('finalize')
+->toNever(fn (State $state) => $state->calls(PaymentGateway::class, 'charge', returned: 'ok') > 1)
 ```
+
+A fake must list every method your code can reach, void ones too: `shouldReceive('send')->mayReturn(null)`.
 
 ## Races
 
 Run two requests at the same time. Every order of their queries is tried.
 
 ```php
-expect(Product::factory()->stocked(1))
+expect(ShopScenario::class)
     ->canReceive('purchase')->concurrently(2)
     ->watching(Purchase::class)
-    ->toNever(fn (Product $p) => $p->purchases()->count() > 1);
+    ->toNever(fn (State $state) => $state->rows(Purchase::class)->count() > 1);
 ```
 
 ```
@@ -314,11 +377,17 @@ Lock the row with ->lockForUpdate() inside DB::transaction().
 To race two different calls, name the other one with `with:`. It needs its own `canReceive()`, and every pair of values from the two `with()` lists is tried.
 
 ```php
-expect(Order::factory()->pending())
+expect(OrderScenario::class)
     ->canReceive('charge')->concurrently(with: 'cancel')
     ->canReceive('cancel')
     ->mayThrow(NotAllowed::class)
-    ->toNever(fn (Order $o) => $o->status === 'cancelled' && $o->note === 'paid');
+    ->toNever(fn (State $state) => $state->row(Order::class, 1)->status === 'cancelled' && $state->row(Order::class, 1)->note === 'paid');
+```
+
+A rule can count the fake calls of a race, for example that two refunds never move more money than the order holds. The count includes calls of requests that have not committed yet:
+
+```php
+->toNever(fn (State $state) => $state->calls(PaymentGateway::class, 'refund') > 1)
 ```
 
 `lockForUpdate()`, `sharedLock()` and transactions are respected, so a fixed version passes. Deadlocks are reported.
@@ -327,7 +396,7 @@ A request sees its own writes and the rows other requests committed. It does not
 
 `toNever` and `onEveryStep` also run on the committed rows after each commit in the race, and after each write made outside a transaction, so a state that other requests could see for a moment fails the rule even if a later commit repairs it. `toEndUp` and the liveness rules look at the end of the race only.
 
-As in production, each request gets its own copy of the subject and its own container singletons. Only the database and the fakes are shared. Static properties are shared too: a request that changes one is tried in every order against the others. Every path starts from the statics of your classes as they were before the exploration, and they are put back when it ends.
+As in production, each request gets its own container singletons and runs your call method on its own. `start()` does not run again for each request. Only the database and the fakes are shared. Static properties are shared too: a request that changes one is tried in every order against the others. Every path starts from the statics of your classes as they were before the exploration, and they are put back when it ends.
 
 When several requests run at once, the simulator needs a primary key on every table they write to, and no binary column. Otherwise it stops and names the table: use `onConnection()` for such a table.
 
@@ -353,7 +422,7 @@ The process may die before any query. Uncommitted work is lost, and committed wo
 ->withQueue()
 ```
 
-Dispatched jobs do not run at once. Each one becomes a step that can run later, before or after any other call. This finds bugs such as a charge job that runs after the order was cancelled.
+Dispatched jobs do not run at once. Each one becomes a step that can run later, before or after any other call. This finds bugs such as a charge job that runs after the order was cancelled. A rule reads the jobs that have not run yet with `$state->queue()`.
 
 Delays, `afterCommit`, closure jobs, chains, retries (`$tries`) and `failed()` are all supported. A job that throws is retried as a later step up to its `$tries`, then `failed()` runs. `release($delay)`, `fail()`, `delete()` and `attempts()` work as in a Laravel worker: a released job runs again as a later step after its delay, and `failed()` runs when the releases pass `$tries`. A job with no `$tries` and no `failed()` follows the normal rules: listed in `mayThrow()` it is refused, otherwise it is a failure. Laravel only.
 
@@ -363,7 +432,40 @@ Delays, `afterCommit`, closure jobs, chains, retries (`$tries`) and `failed()` a
 ->atTimes('09:00', '23:59', '00:00')
 ```
 
-`now()` takes each of these values at each step. Time only moves forward, so `'23:59'` then `'00:00'` crosses midnight. Use a full date, such as `'2026-01-31 23:59'`, for an exact moment. Needs `nesbot/carbon`.
+`now()` takes each of these values at each step. Time only moves forward, so `'23:59'` then `'00:00'` crosses midnight. Use a full date, such as `'2026-01-31 23:59'`, for an exact moment. Needs `nesbot/carbon`. A rule reads the explored clock with `$state->now()`.
+
+## Subjects with a constructor (old style)
+
+Before scenarios, the subject was an object built for each path, and a rule got that object. It still works, and it is the way to test a plain PHP class without Laravel.
+
+```php
+expect(Wallet::class)                          // built from the class (from the container under Laravel)
+expect(Wallet::class)->with(currency: 'MUR')   // with constructor arguments
+expect(new Wallet(limit: 20))                  // from an instance
+expect(Order::factory()->pending())            // from an Eloquent factory
+```
+
+`with()` before `canReceive()` sets the constructor arguments. After `canReceive()` it sets the call values. A rule takes the subject instead of `State`, and a subject with a method that reads the state gives the rule what it needs:
+
+```php
+->toNever(fn (Order $o) => $o->payments()->count() > 1)
+->toNever(fn (Wallet $before, Wallet $after) => $after->balance() < $before->balance())
+->onEveryStep(fn (Order $before, Order $after) => $before->status !== 'shipped' || $after->status === 'shipped')
+```
+
+An Eloquent subject is its own table, and `$before` holds the row's columns only: read relations through `$after`. A rule that takes `State` works with an old-style subject on Laravel too. Subject rules and `State` rules can share one chain. A rule whose first parameter is a scenario class gets the scenario object.
+
+An old-style subject can stub a helper on itself, such as an exchange rate:
+
+```php
+expect(Invoice::class)
+    ->shouldReceive('fetchRate')->mayReturn(1.0, 1.2)
+    ->canReceive('finalize')
+```
+
+The subject is built again for each request of a race, so its constructor must find or reuse rows, and a race rule must read the database through a getter. A scenario has neither limit.
+
+An old-style subject keeps the same states as before: fake call counts are not part of its state. Its trace starts with `new Order`, and its failure location is the last fake call.
 
 ## Coverage notes
 

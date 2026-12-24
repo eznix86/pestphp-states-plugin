@@ -81,6 +81,11 @@ final class Clock
         $step->now = $this->now->format('Y-m-d H:i');
     }
 
+    public function now(): Carbon
+    {
+        return Carbon::now();
+    }
+
     public function fingerprint(): string
     {
         return $this->now?->format('Y-m-d H:i:s') ?? '';

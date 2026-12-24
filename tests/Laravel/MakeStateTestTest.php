@@ -14,7 +14,8 @@ it('writes tests/States/CheckoutTest.php from the stub', function () {
 
     expect(file_get_contents(base_path(GENERATED)))
         ->toContain('use App\Checkout;')
-        ->toContain('expect(Checkout::class)')
+        ->toContain('final class CheckoutScenario implements Scenario')
+        ->toContain('expect(CheckoutScenario::class)')
         ->not->toContain('factory()');
 });
 
@@ -23,8 +24,9 @@ it('uses the class given with --subject', function () {
 
     expect(file_get_contents(base_path(GENERATED)))
         ->toContain('use App\Services\Checkout;')
-        ->toContain('expect(Checkout::class)')
-        ->toContain('fn (Checkout $subject)');
+        ->toContain('expect(CheckoutScenario::class)')
+        ->toContain('public function method(Checkout $action)')
+        ->toContain('fn (State $state)');
 });
 
 it('writes a rule that fails until it is filled in', function () {
@@ -49,7 +51,7 @@ it('does not overwrite a file unless asked to', function () {
 
     $this->artisan('make:state-test', ['name' => 'CheckoutTest', '--force' => true])->assertExitCode(0);
 
-    expect(file_get_contents(base_path(GENERATED)))->toContain('expect(Checkout::class)');
+    expect(file_get_contents(base_path(GENERATED)))->toContain('expect(CheckoutScenario::class)');
 });
 
 it('is discovered by Laravel through composer.json', function () {

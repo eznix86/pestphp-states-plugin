@@ -13,6 +13,7 @@ final class Step
      * @param  array<string, string>  $was
      * @param  list<Query>  $queries
      * @param  list<array{method: string, arguments: list<mixed>}>  $racers
+     * @param  array{file: string, line: int}|null  $writeSite
      */
     public function __construct(
         public readonly string $method,
@@ -30,7 +31,18 @@ final class Step
         public ?string $time = null,
         public ?string $now = null,
         public readonly array $racers = [],
+        public ?array $writeSite = null,
     ) {}
+
+    /**
+     * @return array{file: string, line: int}|null
+     */
+    public function site(): ?array
+    {
+        $call = end($this->fakeCalls);
+
+        return $this->writeSite ?? ($call === false ? null : ['file' => $call->file, 'line' => $call->line]);
+    }
 
     /**
      * @return array{method: string, arguments: list<mixed>}

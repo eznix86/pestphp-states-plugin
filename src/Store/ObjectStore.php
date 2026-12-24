@@ -109,6 +109,11 @@ final class ObjectStore implements Store
         return [];
     }
 
+    public function lastWrite(): ?array
+    {
+        return null;
+    }
+
     public function stop(): void
     {
         $this->clock?->restore();

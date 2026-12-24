@@ -11,6 +11,7 @@ use Eznix86\PestStates\Result\Query;
 use Eznix86\PestStates\Result\QueryType;
 use Eznix86\PestStates\Result\Result;
 use Eznix86\PestStates\Result\Step;
+use Eznix86\PestStates\Scenario;
 use Eznix86\PestStates\Spec\Rule;
 use Eznix86\PestStates\Spec\RuleKind;
 use Eznix86\PestStates\Spec\Spec;
@@ -201,6 +202,10 @@ final class Trace
 
         if (is_object($spec->subject)) {
             return 'instance of '.$spec->subjectName();
+        }
+
+        if (is_a($spec->subject, Scenario::class, true)) {
+            return $spec->subjectName().'::start()';
         }
 
         return 'new '.$spec->subjectName().($spec->constructorArgs === [] ? '' : '('.implode(', ', array_map(

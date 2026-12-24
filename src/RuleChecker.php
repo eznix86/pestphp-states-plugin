@@ -89,9 +89,9 @@ final class RuleChecker
             }
 
             $lastStep = end($steps);
-            $site = $lastStep === false ? false : end($lastStep->fakeCalls);
+            $site = $lastStep === false ? null : $lastStep->site(); // @pest-mutate-ignore: FalseToTrue
 
-            return new Failure(FailureKind::RuleBroken, $steps, $rule, file: $site === false ? null : $site->file, line: $site === false ? null : $site->line);
+            return new Failure(FailureKind::RuleBroken, $steps, $rule, file: $site['file'] ?? null, line: $site['line'] ?? null);
         }
 
         return null;
@@ -110,9 +110,9 @@ final class RuleChecker
             }
 
             if (! (bool) $this->compare($pass, $rule->check, $before)) {
-                $site = end($step->fakeCalls);
+                $site = $step->site();
 
-                return new Failure(FailureKind::StepBroken, $steps, $rule, file: $site === false ? null : $site->file, line: $site === false ? null : $site->line);
+                return new Failure(FailureKind::StepBroken, $steps, $rule, file: $site['file'] ?? null, line: $site['line'] ?? null);
             }
         }
 

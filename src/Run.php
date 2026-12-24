@@ -25,6 +25,11 @@ class Run
      */
     private array $fakeCalls = [];
 
+    /**
+     * @var list<FakeCall>
+     */
+    private array $history = [];
+
     private int $cursor = 0;
 
     private int $step = 0;
@@ -137,7 +142,9 @@ class Run
 
         $site = Location::callerFrame();
 
-        $this->fakeCalls[] = new FakeCall($class, $method, $arguments, $outcome, $site['file'], $site['line']);
+        $call = new FakeCall($class, $method, $arguments, $outcome, $site['file'], $site['line']);
+        $this->fakeCalls[] = $call;
+        $this->history[] = $call;
 
         if ($outcome instanceof Throwable) {
             throw $outcome;
@@ -171,6 +178,14 @@ class Run
     public function fakeCalls(): array
     {
         return $this->fakeCalls;
+    }
+
+    /**
+     * @return list<FakeCall>
+     */
+    public function history(): array
+    {
+        return $this->history;
     }
 
     /**

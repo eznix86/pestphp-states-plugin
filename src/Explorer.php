@@ -142,7 +142,7 @@ final class Explorer
             try {
                 $this->store->call($step, $atCommit);
             } catch (Throwable $e) {
-                $step->fakeCalls = $run->fakeCalls();
+                $this->record($step, $run);
                 $moved = $fingerprint !== null && $this->isRefusal($e) && $fingerprint !== $this->store->fingerprint();
 
                 if (! $moved) {
@@ -154,7 +154,7 @@ final class Explorer
                 $this->coverage->allow($option);
             }
 
-            $step->fakeCalls = $run->fakeCalls();
+            $this->record($step, $run);
             $previous = $this->describe($step, $previous);
 
             $failure = $this->rules->never($steps, $before) ?? $this->rules->step($steps, $step, $before);
@@ -165,6 +165,12 @@ final class Explorer
 
             $triggered = $this->rules->trigger($triggered);
         }
+    }
+
+    private function record(Step $step, Run $run): void
+    {
+        $step->fakeCalls = $run->fakeCalls();
+        $step->writeSite = $this->store->lastWrite();
     }
 
     private function isRefusal(Throwable $e): bool
@@ -182,7 +188,7 @@ final class Explorer
         $last = $previous;
 
         return function () use ($run, $steps, $step, $previous, &$before, &$last): void {
-            $step->fakeCalls = $run->fakeCalls();
+            $this->record($step, $run);
             $failure = $this->rules->never($steps, $before);
             $failure ??= $this->rules->step($steps, $step, $before);
 
