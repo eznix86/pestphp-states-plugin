@@ -284,7 +284,7 @@ Read `references/races.md` before you write `concurrently(n)` or `onConnection()
 ## Crashes, queues, time
 
 - `->mayCrash()`: the process may die before any query. Uncommitted work is lost. Finds half-done work (debit without credit).
-- `->withQueue()`: dispatched jobs become steps that run later, before or after any other call. Finds a charge job that runs after a cancel. A job that throws is retried as a later step up to its `$tries`, then `failed()` runs. A job with no `$tries` and no `failed()` follows the normal rules: listed in `mayThrow()` it is refused, otherwise it is a failure. Laravel only.
+- `->withQueue()`: dispatched jobs become steps that run later, before or after any other call. Finds a charge job that runs after a cancel. A job that throws is retried as a later step up to its `$tries`, then `failed()` runs. `release($delay)`, `fail()`, `delete()` and `attempts()` are modelled as in a Laravel worker: keep them in the job. A released job runs again as a later step, and `failed()` runs when the releases pass `$tries`. A job with no `$tries` and no `failed()` follows the normal rules: listed in `mayThrow()` it is refused, otherwise it is a failure. Laravel only.
 - `->atTimes('09:00', '23:59', '00:00')`: `now()` takes each value at each step, forward only. Needs `nesbot/carbon`.
 
 ## Limits and settings

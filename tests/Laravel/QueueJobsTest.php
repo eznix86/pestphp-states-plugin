@@ -164,3 +164,69 @@ it('shows the job of a retry, a delay and a chain in the failing path', function
 it('describes a delay in the shortest whole unit', function (int $seconds, string $text) {
     expect(PendingJob::duration($seconds))->toBe($text);
 })->with([[30, '30s'], [90, '90s'], [300, '5m'], [7200, '2h'], [172800, '2d']]);
+
+function releasingCharge(bool $recheck): Closure
+{
+    return fn () => expect(Order::factory()->pending())
+        ->withQueue()
+        ->fake(PaymentGateway::class, fn ($fake) => $fake->shouldReceive('charge')->mayReturn(new TimeoutException, 'ok'))
+        ->canReceive('chargeReleasing')->with([$recheck])->once()
+        ->canReceive('cancel')->once()
+        ->mayThrow(NotAllowed::class)
+        ->toNever(fn (Order $order) => $order->status === 'cancelled' && $order->note === 'charged after cancel');
+}
+
+it('finds the retry of a released job charging an order that was cancelled in between', function () {
+    $message = explorationFailure(releasingCharge(false));
+
+    expect($message)
+        ->toContain('toNever broken')
+        ->toContain('job ReleasingCharge')
+        ->toContain('released, attempt 1 of 3, runs again in 30s')
+        ->toContain('cancel()')
+        ->toContain('job ReleasingCharge (after 30s) (attempt 2)');
+});
+
+it('passes when the released job checks the status again', function () {
+    expect(explorationFailure(releasingCharge(true)))->toBe('');
+});
+
+function interacting(string $action, string $note = '!'): Closure
+{
+    return fn () => expect(Order::factory()->pending())
+        ->withQueue()
+        ->canReceive('interact')->with([$action])->once()
+        ->toNever(fn (Order $order) => str_contains((string) $order->note, $note));
+}
+
+it('reports attempts 1, 2, 3 across releases, then runs failed() with MaxAttemptsExceededException past the tries', function () {
+    $message = explorationFailure(interacting('release'));
+
+    expect($message)
+        ->toContain('released, attempt 1 of 3, runs again in 10s')
+        ->toContain('released, attempt 2 of 3, runs again in 10s')
+        ->toContain('released, gave up after 3 tries')
+        ->toContain("note: '123!max'");
+});
+
+it('runs failed() once and never retries a job that fails itself', function (string $action, string $text, string $code) {
+    $message = explorationFailure(interacting($action));
+
+    expect($message)
+        ->toContain('failed: '.$text)
+        ->toContain("note: '1!".$code."'")
+        ->not->toContain('attempt 2');
+})->with([
+    'exception' => ['fail', 'RuntimeException', 'exception'],
+    'text' => ['failWithText', 'ManuallyFailedException', 'text'],
+]);
+
+it('ends a job that deletes itself without a retry or failed()', function () {
+    $message = explorationFailure(interacting('delete', '1'));
+
+    expect($message)
+        ->toContain('deleted')
+        ->toContain("note: '1'")
+        ->not->toContain('attempt 2')
+        ->not->toContain('!');
+});

@@ -9,6 +9,9 @@ use Eznix86\PestStates\Result\Step;
 use Illuminate\Foundation\Application;
 use Illuminate\Queue\Attributes\Tries;
 use Illuminate\Queue\CallQueuedClosure;
+use Illuminate\Queue\Jobs\FakeJob;
+use Illuminate\Queue\ManuallyFailedException;
+use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Support\Str;
 use LogicException;
 use ReflectionClass;
@@ -20,10 +23,27 @@ final readonly class JobRunner
 
     public function run(PendingJob $entry, Step $step): void
     {
+        $standIn = new FakeJob;
+        $standIn->attempts = $entry->attempts + 1;
+
+        if (is_object($entry->job) && method_exists($entry->job, 'setJob')) {
+            $entry->job->setJob($standIn);
+        }
+
         try {
-            $this->handle($entry);
+            $this->handle($entry, $standIn);
         } catch (Throwable $e) {
-            if ($e instanceof Deadlock || ! is_object($entry->job) || ! $this->configured($entry->job)) {
+            if ($e instanceof Deadlock) {
+                throw $e;
+            }
+
+            if ($standIn->isDeletedOrReleased() || $standIn->hasFailed()) {
+                $this->settle($entry, $standIn, $step);
+
+                return;
+            }
+
+            if (! is_object($entry->job) || ! $this->configured($entry->job)) {
                 throw $e;
             }
 
@@ -32,12 +52,37 @@ final readonly class JobRunner
             return;
         }
 
-        if (is_object($entry->job) && method_exists($entry->job, 'dispatchNextJobInChain')) {
-            $entry->job->dispatchNextJobInChain();
+        $this->settle($entry, $standIn, $step);
+    }
+
+    private function settle(PendingJob $entry, FakeJob $standIn, Step $step): void
+    {
+        $job = $entry->job;
+
+        if ($standIn->hasFailed()) {
+            $e = $standIn->failedWith ?? new ManuallyFailedException;
+            $step->outcome = sprintf('failed: %s', (new ReflectionClass($e))->getShortName());
+            $this->giveUp($job, $e);
+
+            return;
+        }
+
+        if ($standIn->isReleased()) {
+            $this->released($entry, $standIn->releaseDelay, $step);
+
+            return;
+        }
+
+        if ($standIn->isDeleted()) {
+            $step->outcome = 'deleted';
+        }
+
+        if (is_object($job) && method_exists($job, 'dispatchNextJobInChain')) {
+            $job->dispatchNextJobInChain();
         }
     }
 
-    private function handle(PendingJob $entry): void
+    private function handle(PendingJob $entry, FakeJob $standIn): void
     {
         $job = $entry->job;
 
@@ -62,12 +107,28 @@ final readonly class JobRunner
             throw new LogicException(sprintf('The job [%s] has no method [%s].', $instance::class, $method));
         }
 
-        $this->app->call($callable, ['job' => null, 'data' => $entry->data]);
+        $this->app->call($callable, ['job' => $standIn, 'data' => $entry->data]);
+    }
+
+    private function released(PendingJob $entry, mixed $delay, Step $step): void
+    {
+        $tries = $this->triesOf($entry);
+        $entry->attempts++;
+
+        if ($entry->attempts < $tries) {
+            $again = $this->queue->release($entry, $delay);
+            $step->outcome = sprintf('released, attempt %d of %d, runs again in %s', $entry->attempts, $tries, PendingJob::duration($again->delay ?? 0));
+
+            return;
+        }
+
+        $step->outcome = sprintf('released, gave up after %d %s', $tries, $tries === 1 ? 'try' : 'tries');
+        $this->giveUp($entry->job, new MaxAttemptsExceededException(sprintf('%s has been attempted too many times.', $entry->key())));
     }
 
     private function failed(PendingJob $entry, object $job, Throwable $e, Step $step): void
     {
-        $tries = max(1, $this->tries($job) ?? 1);
+        $tries = $this->triesOf($entry);
         $name = (new ReflectionClass($e))->getShortName();
         $entry->attempts++;
 
@@ -79,6 +140,21 @@ final readonly class JobRunner
         }
 
         $step->outcome = sprintf('threw %s, gave up after %d %s', $name, $tries, $tries === 1 ? 'try' : 'tries');
+        $this->giveUp($job, $e);
+    }
+
+    private function triesOf(PendingJob $entry): int
+    {
+        $tries = is_object($entry->job) ? $this->tries($entry->job) : null;
+
+        return max(1, $tries);
+    }
+
+    private function giveUp(object|string $job, Throwable $e): void
+    {
+        if (! is_object($job)) {
+            return;
+        }
 
         if (method_exists($job, 'failed')) {
             $job->failed($e);

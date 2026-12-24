@@ -326,6 +326,16 @@ final class Order extends Model
         return $this->status === 'paid';
     }
 
+    public function chargeReleasing(bool $recheck = false): void
+    {
+        ReleasingCharge::dispatch($this->id, $recheck);
+    }
+
+    public function interact(string $action): void
+    {
+        Interacting::dispatch($this->id, $action);
+    }
+
     protected static function newFactory(): Factory
     {
         return OrderFactory::new();

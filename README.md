@@ -355,7 +355,7 @@ The process may die before any query. Uncommitted work is lost, and committed wo
 
 Dispatched jobs do not run at once. Each one becomes a step that can run later, before or after any other call. This finds bugs such as a charge job that runs after the order was cancelled.
 
-Delays, `afterCommit`, closure jobs, chains, retries (`$tries`) and `failed()` are all supported. A job that throws is retried as a later step up to its `$tries`, then `failed()` runs. A job with no `$tries` and no `failed()` follows the normal rules: listed in `mayThrow()` it is refused, otherwise it is a failure. Laravel only.
+Delays, `afterCommit`, closure jobs, chains, retries (`$tries`) and `failed()` are all supported. A job that throws is retried as a later step up to its `$tries`, then `failed()` runs. `release($delay)`, `fail()`, `delete()` and `attempts()` work as in a Laravel worker: a released job runs again as a later step after its delay, and `failed()` runs when the releases pass `$tries`. A job with no `$tries` and no `failed()` follows the normal rules: listed in `mayThrow()` it is refused, otherwise it is a failure. Laravel only.
 
 ## Time
 

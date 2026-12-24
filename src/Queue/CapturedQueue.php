@@ -76,6 +76,23 @@ final class CapturedQueue implements Factory, Queue
         $this->jobs[] = $job;
     }
 
+    public function release(PendingJob $entry, mixed $delay): PendingJob
+    {
+        $due = $this->due($delay);
+        $again = new PendingJob(
+            $entry->job,
+            $entry->data,
+            $entry->queue,
+            $entry->connection,
+            $due,
+            $due instanceof Carbon ? max(0, $due->getTimestamp() - Carbon::now()->getTimestamp()) : null,
+        );
+        $again->attempts = $entry->attempts;
+        $this->jobs[] = $again;
+
+        return $again;
+    }
+
     public function committed(int $level): void
     {
         $released = [];
