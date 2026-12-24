@@ -6,6 +6,7 @@ namespace Eznix86\PestStates\Store;
 
 use Eznix86\PestStates\Result\Step;
 use Eznix86\PestStates\Run;
+use Eznix86\PestStates\Scenario;
 use Eznix86\PestStates\Spec\Spec;
 use Eznix86\PestStates\Support\Mocks;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -56,6 +57,10 @@ final class Subjects
             $this->service = Clones::of($subject);
         } else {
             $this->service = $this->build($spec);
+        }
+
+        if ($this->service instanceof Scenario) {
+            (new Invocation($this->app ?? throw new LogicException('The store was not started.')))->call($this->service, 'start', []);
         }
     }
 

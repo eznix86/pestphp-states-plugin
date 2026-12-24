@@ -9,6 +9,7 @@ use Eznix86\PestStates\Clock;
 use Eznix86\PestStates\Result\Step;
 use Eznix86\PestStates\Run;
 use Eznix86\PestStates\Spec\Spec;
+use Eznix86\PestStates\State;
 use Eznix86\PestStates\Support\MethodCall;
 use Eznix86\PestStates\Support\Mocks;
 use InvalidArgumentException;
@@ -71,6 +72,16 @@ final class ObjectStore implements Store
     public function current(): object
     {
         return $this->subject();
+    }
+
+    public function state(): State
+    {
+        throw new LogicException('A State rule needs a booted Laravel app with a database.');
+    }
+
+    public function frozenState(): State
+    {
+        throw new LogicException('A State rule needs a booted Laravel app with a database.');
     }
 
     public function copy(): object

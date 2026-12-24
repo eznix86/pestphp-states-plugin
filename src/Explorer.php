@@ -134,7 +134,7 @@ final class Explorer
                 $step->time = $run->chooseText('time', $this->spec->times);
             }
 
-            $before = $this->rules->needsBefore() ? $this->store->copy() : null;
+            $before = $this->rules->before();
             $fingerprint = $this->spec->mayThrow === [] ? null : $this->store->fingerprint();
             $moved = false;
             $atCommit = $step->times > 1 && $this->rules->watchesCommits() ? $this->atCommit($run, $steps, $step, $previous, $before) : null;
@@ -177,7 +177,7 @@ final class Explorer
      * @param  array<string, string>  $previous
      * @return Closure(): void
      */
-    private function atCommit(Run $run, array $steps, Step $step, array $previous, ?object $before): Closure
+    private function atCommit(Run $run, array $steps, Step $step, array $previous, Before $before): Closure
     {
         $last = $previous;
 
@@ -193,7 +193,7 @@ final class Explorer
             }
 
             if ($this->rules->needsBefore()) {
-                $before = $this->store->copy();
+                $before = $this->rules->before();
                 $last = $this->store->snapshot();
             }
         };
@@ -445,7 +445,7 @@ final class Explorer
 
             $stall = $this->spec->firstRule(RuleKind::Stall);
 
-            if ($stall instanceof Rule && $stall->check instanceof Closure && (bool) ($stall->check)($store->current())) { // @pest-mutate-ignore: RemoveBooleanCast
+            if ($stall instanceof Rule && $stall->check instanceof Closure && $this->rules->holds($stall->check)) {
                 return $this->rules->end($steps, $triggered);
             }
 

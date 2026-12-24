@@ -77,6 +77,10 @@ final class Builder
     public function with(mixed ...$arguments): self
     {
         if (! $this->lastCall instanceof CallSpec) {
+            if ($this->spec->scenario()) {
+                throw new LogicException('start() takes no arguments. Put the setup in start(), or give values to a call with canReceive(...)->with([...]).');
+            }
+
             $this->spec->constructorArgs = $arguments;
 
             return $this;
@@ -96,6 +100,11 @@ final class Builder
     public function canReceive(string $method): self
     {
         $this->assertLimitGiven();
+
+        if ($method === 'start' && $this->spec->scenario()) {
+            throw new LogicException('start() is the Init of a Scenario, not a call. Rename the method you want to try.');
+        }
+
         $this->spec->calls[] = $this->lastCall = new CallSpec($method);
         $this->lastHelper = null;
 

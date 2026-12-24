@@ -8,6 +8,7 @@ use Closure;
 use Eznix86\PestStates\Result\Step;
 use Eznix86\PestStates\Run;
 use Eznix86\PestStates\Spec\Spec;
+use Eznix86\PestStates\State;
 
 interface Store
 {
@@ -21,6 +22,10 @@ interface Store
     public function subject(): object;
 
     public function current(): ?object;
+
+    public function state(): State;
+
+    public function frozenState(): State;
 
     public function copy(): ?object;
 

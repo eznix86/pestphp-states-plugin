@@ -13,6 +13,10 @@ use Eznix86\PestStates\Spec\Rule;
 use Eznix86\PestStates\Spec\RuleKind;
 use Eznix86\PestStates\Spec\Spec;
 use Eznix86\PestStates\Store\Store;
+use Illuminate\Database\LazyLoadingViolationException;
+use LogicException;
+use ReflectionFunction;
+use ReflectionNamedType;
 
 final class RuleChecker
 {
@@ -28,6 +32,29 @@ final class RuleChecker
         return array_any($this->spec->rules, fn (Rule $rule): bool => $rule->isBeforeAfter());
     }
 
+    public function before(): Before
+    {
+        $checks = [];
+
+        foreach ($this->spec->rules as $rule) {
+            if ($rule->isBeforeAfter() && $rule->check instanceof Closure) {
+                $checks[] = $rule->check;
+            }
+        }
+
+        return new Before(
+            array_any($checks, fn (Closure $check): bool => ! $this->wantsState($check)) ? $this->store->copy() : null,
+            array_any($checks, $this->wantsState(...)) ? $this->store->frozenState() : null,
+        );
+    }
+
+    public function holds(Closure $check): bool
+    {
+        $pass = new Pass($this->store);
+
+        return (bool) $this->invoke($check, $this->argument($pass, $check));
+    }
+
     public function watchesCommits(): bool
     {
         return array_any($this->spec->rules, fn (Rule $rule): bool => in_array($rule->kind, [RuleKind::Never, RuleKind::EveryStep], true));
@@ -36,9 +63,9 @@ final class RuleChecker
     /**
      * @param  list<Step>  $steps
      */
-    public function never(array $steps, ?object $before): ?Failure
+    public function never(array $steps, Before $before): ?Failure
     {
-        $subject = $this->store->current();
+        $pass = new Pass($this->store);
 
         foreach ($this->spec->rules as $index => $rule) {
             if ($rule->kind !== RuleKind::Never || ! $rule->check instanceof Closure) {
@@ -49,7 +76,7 @@ final class RuleChecker
                 continue;
             }
 
-            $broken = $rule->isBeforeAfter() ? ($rule->check)($before, $subject) : ($rule->check)($subject);
+            $broken = $rule->isBeforeAfter() ? $this->compare($pass, $rule->check, $before) : $this->invoke($rule->check, $this->argument($pass, $rule->check));
 
             if (! (bool) $broken) {
                 continue;
@@ -73,16 +100,16 @@ final class RuleChecker
     /**
      * @param  list<Step>  $steps
      */
-    public function step(array $steps, Step $step, ?object $before): ?Failure
+    public function step(array $steps, Step $step, Before $before): ?Failure
     {
-        $subject = $this->store->current();
+        $pass = new Pass($this->store);
 
         foreach ($this->spec->rules as $rule) {
             if ($rule->kind !== RuleKind::EveryStep || ! $rule->check instanceof Closure) {
                 continue;
             }
 
-            if (! (bool) ($rule->check)($before, $subject)) {
+            if (! (bool) $this->compare($pass, $rule->check, $before)) {
                 $site = end($step->fakeCalls);
 
                 return new Failure(FailureKind::StepBroken, $steps, $rule, file: $site === false ? null : $site->file, line: $site === false ? null : $site->line);
@@ -98,7 +125,7 @@ final class RuleChecker
      */
     public function end(array $steps, array $triggered): ?Failure
     {
-        $subject = $this->store->current();
+        $pass = new Pass($this->store);
 
         foreach ($this->spec->rules as $index => $rule) {
             if ($rule->kind !== RuleKind::EndUp || ! $rule->check instanceof Closure) {
@@ -109,7 +136,7 @@ final class RuleChecker
                 continue;
             }
 
-            if (! (bool) ($rule->check)($subject)) {
+            if (! (bool) $this->invoke($rule->check, $this->argument($pass, $rule->check))) {
                 return new Failure(FailureKind::EndUpMissed, $steps, $rule);
             }
         }
@@ -123,8 +150,10 @@ final class RuleChecker
      */
     public function trigger(array $triggered): array
     {
+        $pass = new Pass($this->store);
+
         foreach ($this->spec->rules as $index => $rule) {
-            if ($rule->kind === RuleKind::EndUp && $rule->when instanceof Closure && (bool) ($rule->when)($this->store->current())) {
+            if ($rule->kind === RuleKind::EndUp && $rule->when instanceof Closure && (bool) $this->invoke($rule->when, $this->argument($pass, $rule->when))) {
                 $triggered[$index] = true;
             }
         }
@@ -142,10 +171,10 @@ final class RuleChecker
      */
     public function observe(): array
     {
-        $subject = $this->store->current();
+        $pass = new Pass($this->store);
 
         return array_map(
-            fn (Rule $rule): Holds => new Holds($rule->when instanceof Closure && (bool) ($rule->when)($subject), $rule->check instanceof Closure && (bool) ($rule->check)($subject)),
+            fn (Rule $rule): Holds => new Holds($rule->when instanceof Closure && (bool) $this->invoke($rule->when, $this->argument($pass, $rule->when)), $rule->check instanceof Closure && (bool) $this->invoke($rule->check, $this->argument($pass, $rule->check))),
             $this->spec->liveness(),
         );
     }
@@ -168,5 +197,38 @@ final class RuleChecker
         }
 
         return null;
+    }
+
+    private function argument(Pass $pass, Closure $check): ?object
+    {
+        return $this->wantsState($check) ? $pass->state() : $pass->subject();
+    }
+
+    private function compare(Pass $pass, Closure $check, Before $before): mixed
+    {
+        $earlier = $this->wantsState($check) ? $before->state : $before->subject;
+
+        return $this->invoke($check, $earlier, $this->argument($pass, $check));
+    }
+
+    private function invoke(Closure $check, mixed ...$arguments): mixed
+    {
+        try {
+            return $check(...$arguments);
+        } catch (LazyLoadingViolationException $e) {
+            if (! $this->wantsState($check)) {
+                throw $e;
+            }
+
+            throw new LogicException(sprintf('A row from the state cannot lazy load [%s]. Read the related rows with $state->rows() or $state->row().', $e->relation), 0, $e);
+        }
+    }
+
+    private function wantsState(Closure $check): bool
+    {
+        $type = (new ReflectionFunction($check))->getParameters()[0] ?? null;
+        $type = $type?->getType();
+
+        return $type instanceof ReflectionNamedType ? $type->getName() === State::class : ($type === null && $this->spec->scenario());
     }
 }

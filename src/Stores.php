@@ -28,6 +28,10 @@ final class Stores
             return new DatabaseStore;
         }
 
+        if ($spec->scenario()) {
+            throw new LogicException('A Scenario needs a booted Laravel app for its start(). Run the test with the Testbench or Laravel TestCase.');
+        }
+
         $needsLaravel = $spec->watching !== [] || $spec->mayCrash || $spec->connection !== null || $spec->subject instanceof Factory;
 
         foreach ($spec->calls as $call) {

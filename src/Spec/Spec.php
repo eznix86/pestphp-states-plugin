@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Eznix86\PestStates\Spec;
 
+use Eznix86\PestStates\Scenario;
 use Eznix86\PestStates\Support\Name;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
@@ -83,6 +84,11 @@ final class Spec
     public int $testLine = 0;
 
     public function __construct(public readonly string|object $subject) {}
+
+    public function scenario(): bool
+    {
+        return is_a($this->subject, Scenario::class, true);
+    }
 
     public function subjectName(): string
     {

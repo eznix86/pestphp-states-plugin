@@ -20,6 +20,7 @@ use Eznix86\PestStates\Queue\JobRunner;
 use Eznix86\PestStates\Result\Step;
 use Eznix86\PestStates\Run;
 use Eznix86\PestStates\Spec\Spec;
+use Eznix86\PestStates\State;
 use Eznix86\PestStates\Support\MethodCall;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Connection;
@@ -68,6 +69,8 @@ final class DatabaseStore implements Store
 
     private readonly Writes $called;
 
+    private readonly Writes $seeded;
+
     public function __construct()
     {
         $this->ambient = new Ambient;
@@ -75,6 +78,7 @@ final class DatabaseStore implements Store
         $this->queue = new QueueWiring;
         $this->writes = new Writes(true);
         $this->called = new Writes(false);
+        $this->seeded = new Writes(false);
     }
 
     public function start(Spec $spec, Run $run): void
@@ -89,6 +93,8 @@ final class DatabaseStore implements Store
 
         $events = $this->app->make(Dispatcher::class);
         $this->called->listen($events);
+        $this->seeded->listen($events);
+        $this->seeded->forget();
 
         if ($this->real instanceof RealConnections) {
             $this->connection = $this->real->main();
@@ -124,8 +130,8 @@ final class DatabaseStore implements Store
 
         $this->clock = $spec->times === [] && ! $spec->queue ? null : new Clock;
         $this->ambient->wire($spec);
-        $this->subjects->create();
-        $this->tables = Tables::of($this->connection, $this->subjects->model(), $spec->watching, $spec->ignoring, $this->identities);
+        $this->seeded->during($this->subjects->create(...));
+        $this->tables = Tables::of($this->connection, $this->subjects->model(), $this->watched(), $spec->ignoring, $this->identities);
     }
 
     public function call(Step $step, ?Closure $atCommit = null): void
@@ -173,6 +179,16 @@ final class DatabaseStore implements Store
     public function current(): ?object
     {
         return $this->subjects->current();
+    }
+
+    public function state(): State
+    {
+        return new State($this->tables->names, $this->tables->raw(...));
+    }
+
+    public function frozenState(): State
+    {
+        return State::frozen($this->tables->names, $this->tables->raw(...));
     }
 
     public function copy(): ?object
@@ -240,6 +256,14 @@ final class DatabaseStore implements Store
     /**
      * @return list<string>
      */
+    private function watched(): array
+    {
+        return array_values(array_unique([...$this->spec->watching, ...$this->seeded->tables()]));
+    }
+
+    /**
+     * @return list<string>
+     */
     private function reseeded(Spec $spec): array
     {
         $model = $spec->subject instanceof Factory ? $spec->subject->modelName() : null;
@@ -263,7 +287,9 @@ final class DatabaseStore implements Store
         $target = $this->subjects->target($step, $scope, $id);
         ['method' => $method, 'arguments' => $arguments] = $step->request($id);
 
-        return fn (): mixed => MethodCall::invoke($target, $method, $arguments);
+        $invocation = new Invocation($this->app);
+
+        return fn (): mixed => MethodCall::invoke($target, $method, $invocation->arguments($target, $method, $arguments));
     }
 
     private function connectionFor(Spec $spec): Connection

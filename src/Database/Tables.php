@@ -105,6 +105,14 @@ final class Tables
     }
 
     /**
+     * @return list<array<string, mixed>>
+     */
+    public function raw(string $table): array
+    {
+        return array_values(array_map($this->columns(...), $this->connection->table($table)->get()->all()));
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function attributes(Model $model): array
